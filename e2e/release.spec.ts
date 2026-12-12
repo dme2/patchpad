@@ -1,0 +1,79 @@
+import { test, expect } from '@playwright/test'
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { unzipSync } from 'fflate'
+import { tmpdir } from 'node:os'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+
+const archive = new URL('../release/Patchpad.zip', import.meta.url)
+test('standalone package runs without npm or a source tree and restores a backup on a fresh port', async ({
+  page,
+}) => {
+  test.skip(!existsSync(archive), 'Build the standalone archive with npm run release first.')
+  const files = unzipSync(await readFile(archive))
+  const scratch = await mkdtemp(join(tmpdir(), 'patchpad-release-'))
+  const cwd = join(scratch, 'Patchpad')
+  const db = join(scratch, 'projects.sqlite')
+  const backupFile = join(scratch, 'restored.sqlite')
+  const serve = async (file: string) => {
+    const child = spawn(process.execPath, ['server.mjs'], {
+      cwd,
+      env: { PORT: '0', HOST: '127.0.0.1', PATCHPAD_DB: file, PATCHPAD_PATH: '/music' },
+    })
+    let stderr = ''
+    child.stderr.on('data', (chunk) => {
+      stderr += chunk
+    })
+    const url = await Promise.race([
+      once(child.stdout, 'data').then(([data]) => String(data).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]),
+      once(child, 'exit').then(() => {
+        throw new Error(stderr)
+      }),
+    ])
+    return {
+      url,
+      close: async () => {
+        const exited = once(child, 'exit')
+        child.kill()
+        await exited
+      },
+    }
+  }
+  let server: Awaited<ReturnType<typeof serve>> | undefined
+  try {
+    expect(files['Patchpad/DEPLOYMENT.md']).toBeDefined()
+    for (const [entry, content] of Object.entries(files)) {
+      expect(entry).toMatch(
+        /^Patchpad\/(?:dist\/.+|NOTICES\.txt|README\.md|DEPLOYMENT\.md|backup\.mjs|server\.mjs)$/,
+      )
+      expect(entry).not.toContain('..')
+      const dest = join(scratch, entry)
+      await mkdir(dirname(dest), { recursive: true })
+      await writeFile(dest, content)
+    }
+    server = await serve(db)
+    await page.goto(server.url + '/music/')
+    await expect(page.getByRole('heading', { name: 'MIDI Synth' })).toBeVisible()
+    const location = new URL(page.url()).pathname
+    expect(location).toMatch(/^\/music\/p\/[a-f0-9-]{36}$/)
+    await page.locator('textarea').fill('In the distributed build')
+    await expect(page.getByRole('button', { name: 'Saved' })).toBeVisible()
+    await page.getByRole('button', { name: 'Play', exact: true }).click()
+    await expect(page.locator('output')).not.toHaveText('00:00.00')
+    await page.getByRole('button', { name: 'Stop', exact: true }).click()
+    const bak = spawn(process.execPath, ['backup.mjs', backupFile], { cwd, env: { PATCHPAD_DB: db } })
+    const [code] = await once(bak, 'exit')
+    expect(code).toBe(0)
+    await server.close()
+    server = undefined
+    server = await serve(backupFile)
+    await page.goto(server.url + location)
+    await expect(page.locator('textarea')).toHaveValue('In the distributed build')
+    await expect(page.locator('.cable')).toHaveCount(2)
+  } finally {
+    await server?.close()
+    await rm(scratch, { recursive: true, force: true })
+  }
+})

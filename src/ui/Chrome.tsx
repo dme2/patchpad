@@ -1,0 +1,512 @@
+import { useState, useSyncExternalStore, type PointerEvent } from 'react'
+import {
+  Check,
+  ChevronDown,
+  Circle,
+  CircleHelp,
+  CloudCheck,
+  CloudOff,
+  Copy,
+  Download,
+  Upload,
+  FileAudio,
+  FilePlus2,
+  FolderOpen,
+  Frame,
+  Hand,
+  LayoutList,
+  Link2,
+  LoaderCircle,
+  Maximize,
+  Minus,
+  MousePointer2,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Redo2,
+  RotateCcw,
+  SkipBack,
+  Square,
+  Undo2,
+  X,
+} from 'lucide-react'
+import { COLORS, NAMES, type Kind } from '../../shared/model.ts'
+import { recent } from '../session'
+import { Glyph, IconButton, Item, Modal, Pop, useEngine, useMode, useStudio } from './controls'
+import { PenButton, PenTools, type Drawing } from './Ink'
+import { ClickToggle, Tap, TempoControl } from './Extras'
+
+function Time() {
+  const engine = useEngine()
+  const clock = Math.floor(engine.time * 100)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return (
+    <output className={'time' + (engine.recording ? ' rec' : '')} aria-live="off" aria-label="Elapsed time">
+      {pad(Math.floor(clock / 6000))}:{pad(Math.floor(clock / 100) % 60)}
+      <span>.{pad(clock % 100)}</span>
+    </output>
+  )
+}
+function Transport() {
+  const { project } = useStudio()
+  const engine = useMode()
+  return (
+    <div className="transport" role="group" aria-label="Transport">
+      <div className="buttons">
+        <IconButton
+          label="Return to start"
+          className="restart"
+          disabled={engine.locked}
+          onClick={() => engine.seek(0)}
+        >
+          <SkipBack size={16} fill="currentColor" />
+        </IconButton>
+        <IconButton
+          label={engine.active ? (engine.recording ? 'Finish take' : 'Pause') : 'Play'}
+          className={'play' + (engine.active ? ' active' : '')}
+          disabled={engine.busy}
+          onClick={engine.toggle}
+        >
+          {engine.state === 'loading' ? (
+            <LoaderCircle size={17} className="spin" />
+          ) : engine.active ? (
+            <Pause size={18} fill="currentColor" />
+          ) : (
+            <Play size={18} fill="currentColor" />
+          )}
+        </IconButton>
+        <IconButton label="Stop" disabled={engine.state === 'saving'} onClick={() => void engine.stop()}>
+          <Square size={16} fill="currentColor" strokeWidth={2.5} />
+        </IconButton>
+        <IconButton
+          label={engine.recording ? 'Stop recording' : 'Record'}
+          className={'record' + (engine.recording ? ' active' : '')}
+          disabled={engine.busy}
+          aria-pressed={engine.recording}
+          onClick={engine.record}
+        >
+          <Circle size={16} fill="currentColor" strokeWidth={1.4} />
+        </IconButton>
+      </div>
+      <div className="v-rule" />
+      <Time />
+      <div className="v-rule" />
+      <Pop
+        label="Tempo"
+        className="tempo"
+        align="center"
+        panelClass="tempo-menu"
+        content={(close) => (
+          <>
+            <TempoControl />
+            <Tap close={close} />
+            <Item
+              checked={project.click}
+              onClick={() => {
+                engine.session.edit((p) => ({ ...p, click: !p.click }))
+              }}
+            >
+              Metronome
+            </Item>
+          </>
+        )}
+      >
+        {project.tempo} <small>BPM</small>
+      </Pop>
+      <ClickToggle />
+    </div>
+  )
+}
+
+interface HeaderProps {
+  navigate: (action: string) => void
+  copyLink: () => Promise<boolean>
+}
+export function Header({ navigate, copyLink }: HeaderProps) {
+  const { project, session, rename } = useStudio()
+  const engine = useMode()
+  const status = useSyncExternalStore(session.subscribe, () => session.state)
+  const [copied, setCopied] = useState(false)
+  const saving = status === 'saving' || engine.state === 'saving' || engine.importing
+  const error = status !== 'saved' && status !== 'saving'
+  return (
+    <header className="topbar">
+      <div className="identity">
+        <div className="brand">
+          <img src="mark.svg" alt="" width={33} height={33} />
+          <span>Patchpad</span>
+        </div>
+        <div className="v-rule" />
+        <Pop
+          label="Project menu"
+          className="project-name"
+          align="left"
+          panelClass="project-menu"
+          content={(close) => (
+            <>
+              <Item
+                icon={<Pencil />}
+                onClick={() => {
+                  close()
+                  rename()
+                }}
+              >
+                Rename project
+              </Item>
+              <Item
+                icon={<FilePlus2 />}
+                disabled={engine.locked}
+                onClick={() => {
+                  close()
+                  navigate('new')
+                }}
+              >
+                New blank project
+              </Item>
+              <Item
+                icon={<Copy />}
+                disabled={engine.locked}
+                onClick={() => {
+                  close()
+                  navigate('duplicate')
+                }}
+              >
+                Duplicate project
+              </Item>
+              <Item
+                icon={<FileAudio />}
+                disabled={engine.locked || engine.exporting}
+                onClick={() => {
+                  close()
+                  void engine.exportMix()
+                }}
+              >
+                {engine.exporting ? 'Exporting…' : 'Export mix as WAV'}
+              </Item>
+              <div className="rule" />
+              <Item
+                icon={<Download />}
+                disabled={engine.locked}
+                onClick={() => {
+                  close()
+                  navigate('export')
+                }}
+              >
+                Download project
+              </Item>
+              <Item
+                icon={<Upload />}
+                disabled={engine.locked}
+                onClick={() => {
+                  close()
+                  navigate('import')
+                }}
+              >
+                Import project…
+              </Item>
+              <div className="rule" />
+              <Item
+                icon={<FolderOpen />}
+                disabled={engine.locked}
+                onClick={() => {
+                  close()
+                  navigate('starter')
+                }}
+              >
+                Open fresh demo
+              </Item>
+              {recent().some((d) => d.id !== session.id) && (
+                <div className="menu-caption">Recent on this device</div>
+              )}
+              {recent()
+                .filter((d) => d.id !== session.id)
+                .map((d) => (
+                  <Item
+                    key={d.id}
+                    disabled={engine.locked}
+                    icon={<RotateCcw />}
+                    onClick={() => {
+                      close()
+                      navigate(d.id)
+                    }}
+                  >
+                    {d.title}
+                  </Item>
+                ))}
+            </>
+          )}
+        >
+          <span>{project.title}</span>
+          <ChevronDown size={15} />
+        </Pop>
+      </div>
+      <Transport />
+      <div className="save-area">
+        <button
+          className={'save-state' + (error ? ' problem' : '')}
+          aria-label={error ? 'Unsaved' : saving ? 'Saving…' : 'Saved'}
+          title={error ? 'Resolve save issue' : 'Changes are saved automatically'}
+          onClick={() => (error ? navigate('save') : session.retry())}
+        >
+          {error ? (
+            <CloudOff size={17} />
+          ) : saving ? (
+            <LoaderCircle size={16} className="spin" />
+          ) : (
+            <CloudCheck size={18} />
+          )}
+          <span>{error ? 'Unsaved' : saving ? 'Saving…' : 'Saved'}</span>
+        </button>
+        <button
+          className="primary share"
+          title="Anyone with this link can edit the project"
+          aria-label="Copy project link"
+          onClick={async () => {
+            if (await copyLink()) {
+              setCopied(true)
+              setTimeout(() => setCopied(false), 1800)
+            }
+          }}
+        >
+          {copied ? <Check size={16} /> : <Link2 size={17} />}
+          <span>{copied ? 'Copied' : 'Copy link'}</span>
+        </button>
+      </div>
+    </header>
+  )
+}
+
+interface DockProps {
+  hand: boolean
+  pan: (hand: boolean) => void
+  add: (kind: Kind, e?: PointerEvent) => void
+  zoom: (factor: number) => void
+  fit: () => void
+  scale: number
+  help: () => void
+  stack: boolean
+  mobile: boolean
+  switchLayout: () => void
+  cancel: () => void
+  ink: Drawing
+  draw: () => void
+}
+export function Dock({
+  hand,
+  pan,
+  add,
+  zoom,
+  fit,
+  scale,
+  help,
+  stack,
+  mobile,
+  switchLayout,
+  cancel,
+  ink,
+  draw,
+}: DockProps) {
+  const { session, wire, project } = useStudio()
+  const from = wire && project.modules.find((m) => m.id === wire.module)?.kind
+  const engine = useMode()
+  return (
+    <>
+      <div className="board-tools">
+        <div className="history tool-box">
+          <IconButton label="Undo" disabled={!session.canUndo || engine.locked} onClick={session.undo}>
+            <Undo2 size={17} />
+          </IconButton>
+          <IconButton label="Redo" disabled={!session.canRedo || engine.locked} onClick={session.redo}>
+            <Redo2 size={17} />
+          </IconButton>
+        </div>
+        {!stack && (
+          <div className="zoom tool-box">
+            <IconButton label="Zoom out" onClick={() => zoom(1 / 1.16)}>
+              <Minus size={16} />
+            </IconButton>
+            <button className="percent" title="Reset zoom" onClick={() => zoom(1 / scale)}>
+              {Math.round(scale * 100)}%
+            </button>
+            <IconButton label="Zoom in" onClick={() => zoom(1.16)}>
+              <Plus size={16} />
+            </IconButton>
+            <div className="v-rule" />
+            <IconButton label="Fit to screen" onClick={fit}>
+              <Maximize size={16} />
+            </IconButton>
+          </div>
+        )}
+        {mobile && !stack && (
+          <div className="tool-box mobile-ink">
+            <PenButton ink={ink} activate={draw} />
+          </div>
+        )}
+        {mobile && (
+          <div className="tool-box">
+            <IconButton label={stack ? 'Free canvas' : 'Stack modules'} onClick={switchLayout}>
+              {stack ? <Frame size={17} /> : <LayoutList size={17} />}
+            </IconButton>
+          </div>
+        )}
+      </div>
+      {!stack && ink.settings.mode && <PenTools ink={ink} />}
+      <nav className="dock tool-box" aria-label="Canvas tools">
+        {!stack && !mobile && (
+          <>
+            <IconButton
+              className={'tool' + (!hand && !ink.settings.mode ? ' active' : '')}
+              label="Select (V)"
+              aria-pressed={!hand && !ink.settings.mode}
+              onClick={() => pan(false)}
+            >
+              <MousePointer2 size={22} fill="currentColor" strokeWidth={1.75} />
+            </IconButton>
+            <IconButton
+              className={'tool' + (hand ? ' active' : '')}
+              label="Pan (Shift+H)"
+              aria-pressed={hand}
+              onClick={() => pan(true)}
+            >
+              <Hand size={21} />
+            </IconButton>
+            <PenButton ink={ink} activate={draw} />
+            <div className="v-rule" />
+          </>
+        )}
+        {(['synth', 'drums', 'recorder', 'note', 'clock'] as const).map((kind, i) => (
+          <button
+            key={kind}
+            className="add"
+            disabled={engine.locked}
+            onPointerDown={(e) => add(kind, e)}
+            onClick={(e) => {
+              if (e.detail === 0) add(kind)
+            }}
+            aria-label={'Add ' + NAMES[kind]}
+            title={'Add ' + NAMES[kind] + (stack ? '' : ' · Click or drag onto canvas')}
+          >
+            <i style={{ color: COLORS[kind] }}>
+              <Glyph kind={kind} size={23} />
+            </i>
+            <span>{['Synth', 'Drums', 'Recorder', 'Note', 'Clock'][i]}</span>
+          </button>
+        ))}
+      </nav>
+      <IconButton label="Help and shortcuts" className="help tool-box" onClick={help}>
+        <CircleHelp size={19} />
+      </IconButton>
+      {wire && (
+        <div className="patch-hint">
+          {wire.aux === 'clock'
+            ? 'Choose a clock output'
+            : wire.aux === 'note'
+              ? 'Choose a note to attach'
+              : from === 'note'
+                ? 'Choose a module to attach this note'
+                : from === 'clock'
+                  ? 'Choose a synth or drum machine'
+                  : wire.track === undefined
+                    ? 'Choose a track input'
+                    : 'Choose an instrument output'}
+          <IconButton label="Cancel patch" onClick={cancel}>
+            <X size={15} />
+          </IconButton>
+        </div>
+      )}
+    </>
+  )
+}
+
+export function RenameDialog({ id, close }: { id?: string; close: () => void }) {
+  const { project, edit, change } = useStudio()
+  const [value, setValue] = useState(
+    id ? (project.modules.find((m) => m.id === id)?.name ?? '') : project.title,
+  )
+  return (
+    <Modal title={id ? 'Rename module' : 'Rename project'} close={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!value.trim()) return
+          if (id) change(id, { name: value.trim() })
+          else edit((p) => ({ ...p, title: value.trim() }))
+          close()
+        }}
+      >
+        <input
+          className="rename"
+          value={value}
+          autoFocus
+          aria-label={id ? 'Module name' : 'Project name'}
+          maxLength={id ? 48 : 80}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        <div className="actions">
+          <button type="button" className="secondary" onClick={close}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={!value.trim()}>
+            Rename
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+export function Help({ close }: { close: () => void }) {
+  return (
+    <Modal title="Playing in Patchpad" close={close} wide>
+      <div className="guide">
+        <p>
+          <b>Build a board</b>Click or drag a tool from the dock. Drag a module’s header to move it. Drag the
+          background to pan. Scroll to zoom or use the corner controls. Use the pencil to sketch on the canvas
+          and the eraser to remove strokes. Drag a note’s gold socket to a module to keep them together.
+        </p>
+        <p>
+          <b>Patch a track</b>Drag a colored output to a recorder input, or tap both sockets. Click a cable to
+          disconnect it. Each track menu also offers microphone and file inputs.
+        </p>
+        <p>
+          <b>Play and record</b>Select a synth to target it with the computer keyboard. Play with <kbd>A</kbd>{' '}
+          through <kbd>K</kbd> or use its piano. The red dot arms a track. Record runs for one pass. MIDI
+          stacks with existing notes. Drum and microphone takes replace the clip. Click a MIDI clip and choose
+          Edit piano roll to fix notes. Undo restores the previous take.
+        </p>
+        <p>
+          <b>Stay in sync</b>All instruments follow the project tempo. Patch a blue clock cable into a drum
+          machine or synth to change the rate of its live pattern or arpeggiator. Clear a recorded drum clip
+          to hear the live pattern again.
+        </p>
+        <p>
+          <b>Keep your work</b>Save the link to reopen this board. Anyone who can reach this server and has
+          the link can edit. Download a project file from the menu to move the whole board, including audio,
+          to another server.
+        </p>
+        <div className="shortcuts">
+          <span>
+            Play / pause <kbd>Space</kbd>
+          </span>
+          <span>
+            Record <kbd>R</kbd>
+          </span>
+          <span>
+            Stop / cancel <kbd>Esc</kbd>
+          </span>
+          <span>
+            Fit canvas <kbd>0</kbd>
+          </span>
+          <span>
+            Undo <kbd>⌘ / Ctrl Z</kbd>
+          </span>
+          <span>
+            Pan / select <kbd>Shift H / V</kbd>
+          </span>
+        </div>
+      </div>
+    </Modal>
+  )
+}

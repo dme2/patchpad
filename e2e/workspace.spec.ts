@@ -1,0 +1,78 @@
+import { test, expect } from '@playwright/test'
+
+test('new boards support rebuilding the patch and swapping the instrument and recorder sides', async ({
+  page,
+}) => {
+  const key = (name: string) => page.getByRole('button', { name, exact: true })
+  const click = (name: string) => key(name).click()
+  const move = async (label: string, x: number, y: number) => {
+    const title = page.getByRole('heading', { name: label, exact: true })
+    const box = (await title.boundingBox())!
+    await page.mouse.move(box.x + 20, box.y + 5)
+    await page.mouse.down()
+    await page.mouse.move(x + 80, y + 23, { steps: 12 })
+    await page.mouse.up()
+  }
+  await page.goto('/')
+  await click('Project menu')
+  await click('New blank project')
+  await expect(page.getByText('Start a new patch')).toBeVisible()
+  await click('Add MIDI Synth')
+  await click('Add 4-Track Recorder')
+  await click('MIDI Synth output')
+  await click('Track 1 input')
+  await expect(page.locator('.cable')).toHaveCount(1)
+  await page.screenshot({ path: '.artifacts/two.png' })
+  await move('4-Track Recorder', 70, 395)
+  await move('MIDI Synth', 815, 141)
+  await move('4-Track Recorder', 70, 141)
+  await page.screenshot({ path: '.artifacts/reversed.png' })
+  await click('Add Drum Machine')
+  await click('Track 2 input')
+  await click('Drum Machine output')
+  await click('Add Notepad')
+  await click('Add Clock')
+  await page.screenshot({ path: '.artifacts/custom.png' })
+  const positions = await page
+    .locator('section.module')
+    .evaluateAll((es) => es.map((x) => x.getBoundingClientRect().toJSON()))
+  expect(positions.length).toBe(5)
+  for (const a of positions)
+    for (const b of positions) {
+      if (a === b) continue
+      expect(a.x >= b.right || a.right <= b.x || a.y >= b.bottom || a.bottom <= b.y).toBeTruthy()
+    }
+  await expect(page.locator('.cable')).toHaveCount(2)
+  await expect(key('Saved')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.cable')).toHaveCount(2)
+  await expect(page.locator('section.module')).toHaveCount(5)
+})
+
+test('remembers stacking order and routes the computer keyboard to the selected synth', async ({ page }) => {
+  const btn = (name: string) => page.getByRole('button', { name, exact: true })
+  await page.goto('/')
+  const title = page.getByRole('heading', { name: 'MIDI Synth' })
+  const start = await title.boundingBox()
+  const target = await page.locator('.module.recorder').boundingBox()
+  await page.mouse.move(start!.x + 20, start!.y + 5)
+  await page.mouse.down()
+  await page.mouse.move(target!.x - 75, target!.y + 26, { steps: 8 })
+  await page.mouse.up()
+  await expect(btn('Saved')).toBeVisible()
+  await page.reload()
+  await expect(page.locator('.module-layer .module').last()).toHaveAttribute('data-kind', 'synth')
+  await btn('Add MIDI Synth').click()
+  await expect(page.getByRole('heading', { name: 'MIDI Synth 2' })).toBeVisible()
+  const first = page.getByRole('region', { name: 'MIDI Synth', exact: true })
+  const second = page.getByRole('region', { name: 'MIDI Synth 2', exact: true })
+  await page.keyboard.down('a')
+  await expect(second.locator('.white.pressed')).toHaveCount(1)
+  await expect(first.locator('.white.pressed')).toHaveCount(0)
+  await page.keyboard.up('a')
+  await title.first().click()
+  await page.keyboard.down('s')
+  await expect(first.locator('.white.pressed')).toHaveCount(1)
+  await expect(second.locator('.white.pressed')).toHaveCount(0)
+  await page.keyboard.up('s')
+})

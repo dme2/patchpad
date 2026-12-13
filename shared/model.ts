@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { newTab, tabFields } from './tab.ts'
 
 export const MAX_MODULES = 48
 export const MAX_SECONDS = 180
@@ -16,6 +17,7 @@ export const MAX_PATH = 4096
 export const COLORS = {
   synth: '#8055e8',
   drums: '#ed7343',
+  tab: '#cc4578',
   recorder: '#1d9985',
   note: '#d09a20',
   clock: '#4681ce',
@@ -24,6 +26,7 @@ export const COLORS = {
 export const NAMES = {
   synth: 'MIDI Synth',
   drums: 'Drum Machine',
+  tab: 'Tab Editor',
   recorder: '4-Track Recorder',
   note: 'Notepad',
   clock: 'Clock',
@@ -31,6 +34,7 @@ export const NAMES = {
 export const SIZES = {
   synth: { w: 464, h: 288 },
   drums: { w: 504, h: 274 },
+  tab: { w: 540, h: 378 },
   recorder: { w: 540, h: 342 },
   note: { w: 354, h: 188 },
   clock: { w: 240, h: 228 },
@@ -42,6 +46,7 @@ const position = z.number().min(-1000000).max(1000000)
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/)
 const base = { id, x: position, y: position, name: z.string().min(1).max(48) }
 export const patchSchema = z.object({
+  pluck: z.literal(true).optional(),
   wave: z.enum(WAVES),
   attack: unit,
   cutoff: unit,
@@ -65,6 +70,13 @@ const drumSchema = z.object({
   kit: z.enum(KITS),
   swing: z.number().min(0).max(0.65),
   pattern: z.array(z.array(z.boolean()).length(16)).length(4),
+})
+const tabSchema = z.object({
+  ...base,
+  kind: z.literal('tab'),
+  clock: id.optional(),
+  volume: unit,
+  ...tabFields,
 })
 const noteSchema = z.object({
   ...base,
@@ -114,6 +126,7 @@ const recorderSchema = z.object({
 export const moduleSchema = z.discriminatedUnion('kind', [
   synthSchema,
   drumSchema,
+  tabSchema,
   noteSchema,
   recorderSchema,
   clockSchema,
@@ -143,12 +156,10 @@ export const projectSchema = z
     if (p.strokes.reduce((sum, line) => sum + line.points.length, 0) > MAX_POINTS) return false
     const ids = new Set(p.modules.map((m) => m.id))
     if (ids.size !== p.modules.length || ids.has('mic')) return false
-    const sources = new Set(
-      p.modules.filter((m) => m.kind === 'synth' || m.kind === 'drums').map((m) => m.id),
-    )
+    const sources = new Set(p.modules.filter(isSource).map((m) => m.id))
     const byId = new Map(p.modules.map((m) => [m.id, m]))
     return p.modules.every((m) => {
-      if (m.kind === 'synth' || m.kind === 'drums') return !m.clock || byId.get(m.clock)?.kind === 'clock'
+      if (isSource(m)) return !m.clock || byId.get(m.clock)?.kind === 'clock'
       if (m.kind === 'note') return !m.target || (ids.has(m.target) && byId.get(m.target)?.kind !== 'note')
       return (
         m.kind !== 'recorder' ||
@@ -162,9 +173,10 @@ export type BoardModule = z.infer<typeof moduleSchema>
 export type Kind = BoardModule['kind']
 export type Synth = z.infer<typeof synthSchema>
 export type Drums = z.infer<typeof drumSchema>
+export type Tab = z.infer<typeof tabSchema>
 export type Note = z.infer<typeof noteSchema>
 export type RecorderModule = z.infer<typeof recorderSchema>
-export type Source = Synth | Drums
+export type Source = Synth | Drums | Tab
 export type Clip = z.infer<typeof clipSchema>
 export type Track = z.infer<typeof trackSchema>
 export type MidiNote = z.infer<typeof noteEvent>
@@ -199,6 +211,8 @@ export function createModule(kind: Kind, x: number, y: number): BoardModule {
       }
     case 'drums':
       return { ...common, kind, volume: 0.71, kit: 'Studio', pattern: defaultPattern(), swing: 0.12 }
+    case 'tab':
+      return { ...common, kind, volume: 0.78, ...newTab() }
     case 'recorder':
       return { ...common, kind, tracks: Array.from({ length: 4 }, emptyTrack) }
     case 'note':
@@ -255,8 +269,11 @@ export function newProject(blank = false): Project {
   return project
 }
 
+export function isSource(m: BoardModule): m is Source {
+  return m.kind === 'synth' || m.kind === 'drums' || m.kind === 'tab'
+}
 export function findSource(project: Project, id: string | null): Source | undefined {
-  return project.modules.find((m): m is Source => m.id === id && (m.kind === 'synth' || m.kind === 'drums'))
+  return project.modules.find((m): m is Source => m.id === id && isSource(m))
 }
 
 export function mapTracks(
@@ -283,7 +300,7 @@ export function removeModule(p: Project, id: string): Project {
     .filter((m) => m.id !== id)
     .map((m) => {
       if (m.kind === 'note' && m.target === id) return { ...m, target: undefined }
-      if ((m.kind === 'synth' || m.kind === 'drums') && m.clock === id) return { ...m, clock: undefined }
+      if (isSource(m) && m.clock === id) return { ...m, clock: undefined }
       return m
     })
   return mapTracks({ ...p, modules }, (t) => (t.source === id ? { ...t, source: null, armed: false } : t))
@@ -307,7 +324,7 @@ export function drumHits(drums: Drums, bars: number, rate = 1): DrumHit[] {
 export function portLocation(m: BoardModule, input?: number | AuxInput): Point {
   if (typeof input === 'number') return { x: m.x, y: m.y + 116 + input * 63 }
   if (input === 'note') return { x: m.x, y: m.y + 30 }
-  const offset = { synth: 108, drums: 100, note: 94, clock: 188, recorder: 0 }
+  const offset = { synth: 108, drums: 100, tab: 176, note: 94, clock: 188, recorder: 0 }
   return { x: m.x + (input ? 0 : SIZES[m.kind].w), y: m.y + offset[m.kind] }
 }
 

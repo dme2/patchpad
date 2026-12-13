@@ -45,6 +45,7 @@ async function include(entries, dir, prefix = '') {
 }
 const release = {
   'Patchpad/server.mjs': runtime.outputFiles[0].contents,
+  'Patchpad/scripts/mac-midi.m': await readFile(join(root, 'scripts', 'mac-midi.m')),
   'Patchpad/backup.mjs': await readFile(join(root, 'backup.mjs')),
   'Patchpad/README.md': await readFile(join(root, 'HOSTING.md')),
   'Patchpad/DEPLOYMENT.md': await readFile(join(root, 'DEPLOYMENT.md')),

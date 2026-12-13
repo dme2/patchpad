@@ -1,0 +1,449 @@
+/* Tablature */
+.tab-editor,
+.tab-tuning-dialog {
+  --tab-ink: #aa295b;
+  --tab-soft: #fce9f1;
+}
+.tab-editor {
+  font-size: 12px;
+  font-weight: 530;
+}
+.module.tab .tab-editor {
+  padding: 1px 18px 0;
+}
+.tab-options,
+.tab-count,
+.tab-switch,
+.tab-navigation,
+.tab-info,
+.tab-actions,
+.tuning-row,
+.tab-presets {
+  display: flex;
+  align-items: center;
+}
+.tab-options {
+  gap: 12px;
+}
+.tab-count {
+  gap: 8px;
+  color: #5e5e67;
+}
+.tab-switch {
+  padding: 3px;
+  border-radius: 9px;
+  background: #f2f2f5;
+  gap: 2px;
+}
+.tab-switch button {
+  height: 25px;
+  width: 30px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 610;
+  font-variant-numeric: tabular-nums;
+}
+.tab-switch button:hover {
+  background: #fafafc;
+}
+.tab-switch button[aria-pressed='true'] {
+  background: white;
+  color: var(--tab-ink);
+  box-shadow:
+    0 1px 3px #3635421a,
+    0 0 0 1px #29293206;
+}
+.tab-options .tab-tuning {
+  width: 125px;
+  min-width: 0;
+  gap: 4px;
+  color: #40404b;
+}
+.tab-tuning span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tab-navigation {
+  margin-left: auto;
+  gap: 1px;
+  color: #4a4a55;
+  font-variant-numeric: tabular-nums;
+}
+.tab-navigation > span {
+  min-width: 56px;
+  text-align: center;
+  white-space: nowrap;
+}
+.tab-navigation span span {
+  color: #76767f;
+}
+.tab-navigation .icon-button {
+  width: 26px;
+  height: 28px;
+}
+.tab-navigation .icon-button:last-child {
+  background: var(--tab-soft);
+  color: var(--tab-ink);
+  margin-left: 5px;
+  width: 28px;
+}
+.tab-navigation .icon-button:last-child:hover {
+  background: #fbd9e7;
+}
+.tab-grid {
+  margin: 11px 0 13px;
+  height: 193px;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid #e5e4e9;
+  border-radius: 10px;
+  overflow: hidden;
+  position: relative;
+  isolation: isolate;
+}
+.tab-line {
+  display: grid;
+  grid-template-columns: 36px repeat(16, minmax(0, 1fr));
+}
+.tab-beats {
+  flex: 0 0 27px;
+  background: #f8f8fa;
+  border-bottom: 1px solid #efedf1;
+}
+.tab-beats span {
+  display: grid;
+  place-content: center;
+  font-size: 11px;
+  color: #8b8890;
+  font-weight: 480;
+}
+.tab-beats .downbeat {
+  color: #4e4a53;
+  font-weight: 655;
+}
+.tab-string {
+  flex: 1;
+}
+.tab-line .tab-string-label {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  gap: 1px;
+  font: 500 13px/1 var(--mono);
+  border-radius: 0;
+  color: #474750;
+  background: #f8f8fa;
+}
+.tab-string-label sub {
+  font-size: 9px;
+  color: #717179;
+  margin-top: 6px;
+}
+.tab-string button.tab-string-label:hover {
+  color: var(--tab-ink);
+  background: var(--tab-soft);
+}
+.tab-line .tab-cell {
+  position: relative;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  width: 100%;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  font: 500 13px/1 var(--mono);
+}
+/* Keep the string and fret marker visible underneath the native typing area. */
+.tab-fret-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  padding: 0;
+  font-size: 16px;
+  cursor: text;
+  opacity: 0;
+}
+.tab-line .tab-cell::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: #b8b6c1;
+}
+.tab-line .downbeat {
+  box-shadow: inset 1px 0 #e1dfe6;
+}
+.tab-string .tab-cell:not(.downbeat) {
+  box-shadow: inset 1px 0 #f5f4f7;
+}
+.tab-string .tab-cell span {
+  display: flex;
+  place-content: center;
+  align-items: center;
+  position: relative;
+  min-width: 19px;
+  height: 21px;
+  padding: 0 3px;
+  border-radius: 5px;
+}
+.tab-cell.filled span {
+  background: var(--tab-soft);
+  color: #9c204e;
+}
+.tab-cell.damped span {
+  background: #f0f0f3;
+  color: #63626d;
+}
+.tab-cell:hover span {
+  background: #f5eff2;
+}
+.tab-cell[aria-selected='true'] span {
+  box-shadow: 0 0 0 1px #e7bacc;
+  background: #fff3f7;
+  color: var(--tab-ink);
+}
+.tab-string .tab-cell:focus-within {
+  background: #fff4f8;
+}
+.tab-string .tab-cell:focus-within span {
+  box-shadow: 0 0 0 1.5px var(--accent);
+}
+.tab-cell.filled:focus-within span {
+  background: var(--accent);
+  color: #fff;
+}
+.tab-line .now {
+  background: #fff1f6;
+  color: var(--tab-ink);
+}
+.tab-beats .now {
+  background: var(--accent);
+  color: #fff;
+}
+.tab-cell.now.filled span {
+  background: var(--accent);
+  color: white;
+}
+.tab-frets {
+  display: grid;
+  grid-template-columns: repeat(13, 1fr) 1.85fr 1fr 1.16fr;
+  gap: 4px;
+}
+.tab-frets button {
+  height: 31px;
+  width: 100%;
+  font: 500 12px/1 var(--mono);
+  border-radius: 6px;
+  color: #454550;
+  border: 1px solid #e1dfe5;
+  background: linear-gradient(white, #fcfcfd);
+  box-shadow: 0 1.5px 0 #e9e8ed;
+}
+.tab-frets .more-frets {
+  background: #f5f4f8;
+  font-size: 11px;
+  letter-spacing: -0.5px;
+}
+.tab-frets button[aria-pressed='true'],
+.tab-frets button:not(:disabled):hover {
+  background: var(--tab-soft);
+  color: var(--tab-ink);
+  border-color: #f4c2d5;
+  box-shadow: 0 1.5px 0 #f4c2d5;
+}
+.tab-info {
+  justify-content: space-between;
+  gap: 6px;
+  margin-top: 10px;
+  color: #73727b;
+  font-size: 11.5px;
+  letter-spacing: -0.12px;
+  font-weight: 475;
+}
+.tab-info button {
+  padding: 5px 2px;
+  color: var(--tab-ink);
+  gap: 6px;
+  font-weight: 555;
+}
+.tab-info button:disabled {
+  color: #72727b;
+  opacity: 0.8;
+}
+.clip.tab {
+  color: #cf4b7c;
+  background: #fce8f0;
+}
+.tab-waiting {
+  font-size: 12px;
+  color: #98345b;
+}
+dialog.tab-tuning-dialog {
+  width: min(405px, 95vw);
+}
+dialog.tab-text-dialog {
+  width: min(850px, 96vw);
+}
+.tab-text-dialog textarea {
+  min-height: 145px;
+  height: clamp(160px, 33dvh, 336px);
+  font: 400 12.5px/1.7 var(--mono);
+  color: #453545;
+  background: #fdfbfc;
+  resize: vertical;
+}
+.tab-text-dialog [role='alert'] {
+  color: #a82140;
+}
+.tab-text-dialog [role='status'] {
+  color: #93204f;
+  font-weight: 605;
+}
+.tab-presets {
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.tab-presets button {
+  min-height: 32px;
+  font-size: 12px;
+  padding: 0 10px;
+  background: #f4f4f6;
+}
+.tab-presets button[aria-pressed='true'] {
+  background: var(--tab-soft);
+  color: var(--tab-ink);
+}
+.tab-tuning-dialog p {
+  margin-bottom: 8px;
+}
+.tuning-row {
+  justify-content: space-between;
+  border-bottom: 1px solid #eeeef1;
+  padding: 7px 1px;
+  font-size: 13px;
+}
+.tuning-row .stepper {
+  width: 162px;
+}
+.tuning-row .stepper button {
+  height: 32px;
+}
+.tuning-row .stepper button:not(.icon-button) {
+  width: 72px;
+  font: 500 14px var(--mono);
+  color: var(--tab-ink);
+}
+.tab-actions {
+  gap: 8px;
+  padding-top: 13px;
+  margin-top: 10px;
+  border-top: 1px solid #eae8ed;
+}
+.tab-actions .primary {
+  margin-left: auto;
+}
+dialog.tab-expanded {
+  width: min(940px, 96vw);
+  max-width: none;
+}
+.tab-expanded .tab-grid {
+  height: clamp(224px, 43dvh, 356px);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-x pan-y;
+}
+.tab-expanded .tab-line {
+  min-width: 645px;
+  grid-template-columns: 45px repeat(16, 1fr);
+}
+.tab-expanded .tab-line .tab-cell {
+  font-size: 16px;
+}
+.tab-expanded .tab-line .tab-cell span {
+  min-width: 27px;
+  height: clamp(25px, 4.7dvh, 33px);
+  border-radius: 8px;
+}
+.tab-expanded .tab-beats {
+  flex-basis: 32px;
+}
+.tab-expanded .tab-frets {
+  gap: 6px;
+}
+.tab-expanded .tab-frets button {
+  font-size: 14px;
+  height: 40px;
+}
+.tab-expanded .tab-info {
+  font-size: 13px;
+}
+.tab-expanded .tab-switch button {
+  width: 36px;
+  height: 32px;
+}
+.tab-expanded .tab-navigation button {
+  width: 32px;
+  height: 34px;
+}
+@media (max-width: 750px) {
+  dialog.tab-expanded {
+    padding: 16px;
+  }
+  .tab-expanded .modal-title {
+    margin-bottom: 12px;
+  }
+  .tab-expanded .tab-options {
+    flex-wrap: wrap;
+    gap: 7px 10px;
+  }
+  .tab-expanded .tab-frets {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+  .tab-expanded .tab-frets .more-frets {
+    font-size: 11px;
+    letter-spacing: -0.5px;
+  }
+  .tab-expanded .tab-info {
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 575px) {
+  dialog.tab-text-dialog {
+    padding: 16px;
+  }
+  .tab-text-dialog textarea {
+    font-size: 16px;
+  }
+  .tab-expanded .tab-switch button {
+    width: 31px;
+  }
+  .tab-expanded .tab-navigation {
+    margin: 0;
+    width: 100%;
+    justify-content: center;
+  }
+  .tab-expanded .tab-navigation .icon-button:last-child {
+    margin-left: 14px;
+  }
+  .tab-expanded .tab-tuning {
+    margin-left: auto;
+    flex: 1;
+    max-width: 145px;
+  }
+  .tab-expanded .tab-grid {
+    scroll-padding-inline-start: 46px;
+    height: clamp(244px, 39dvh, 312px);
+  }
+  .tab-expanded .tab-actions {
+    gap: 3px;
+  }
+}

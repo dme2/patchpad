@@ -46,7 +46,7 @@ test('standalone package runs without npm or a source tree and restores a backup
     expect(files['Patchpad/DEPLOYMENT.md']).toBeDefined()
     for (const [entry, content] of Object.entries(files)) {
       expect(entry).toMatch(
-        /^Patchpad\/(?:dist\/.+|NOTICES\.txt|README\.md|DEPLOYMENT\.md|backup\.mjs|server\.mjs)$/,
+        /^Patchpad\/(?:dist\/.+|scripts\/mac-midi\.m|NOTICES\.txt|README\.md|DEPLOYMENT\.md|backup\.mjs|server\.mjs)$/,
       )
       expect(entry).not.toContain('..')
       const dest = join(scratch, entry)
@@ -59,6 +59,10 @@ test('standalone package runs without npm or a source tree and restores a backup
     const location = new URL(page.url()).pathname
     expect(location).toMatch(/^\/music\/p\/[a-f0-9-]{36}$/)
     await page.locator('textarea').fill('In the distributed build')
+    await page.getByRole('button', { name: 'Add Tab Editor' }).click()
+    await page.getByRole('button', { name: '5 strings' }).click()
+    await page.locator('[data-tab-cell="4-0"]').click()
+    await page.keyboard.type('12')
     await expect(page.getByRole('button', { name: 'Saved' })).toBeVisible()
     await page.getByRole('button', { name: 'Play', exact: true }).click()
     await expect(page.locator('output')).not.toHaveText('00:00.00')
@@ -71,6 +75,8 @@ test('standalone package runs without npm or a source tree and restores a backup
     server = await serve(backupFile)
     await page.goto(server.url + location)
     await expect(page.locator('textarea')).toHaveValue('In the distributed build')
+    await expect(page.getByRole('grid', { name: '5-string tablature, bar 1' })).toBeVisible()
+    await expect(page.locator('[data-tab-cell="4-0"]')).toHaveText('12')
     await expect(page.locator('.cable')).toHaveCount(2)
   } finally {
     await server?.close()

@@ -18,6 +18,7 @@ import {
   drumHits,
   clockRate,
   findSource,
+  isSource,
   setInput,
   type DrumHit,
   type Drums,
@@ -26,6 +27,7 @@ import {
   type RecorderModule,
   type Track,
 } from '../../shared/model.ts'
+import { tabNotes } from '../../shared/tab.ts'
 import { download, encodeMidi } from '../audio/codec'
 import { drumPeaks, projectSeconds } from '../audio/sound'
 import { Choice, Glyph, IconButton, Item, Level, Pop, useEngine, useMode, useStudio } from './controls'
@@ -125,12 +127,15 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
             ? 'Drums'
             : 'Track ' + (i + 1)
   const drum = source?.kind === 'drums' ? source : undefined
-  const preview = drum && (!clip || (engine.recording && t.armed))
-  const rate = clockRate(project, drum)
+  const tab = source?.kind === 'tab' ? source : undefined
+  const preview = (drum || tab) && (!clip || (engine.recording && t.armed))
+  const rate = clockRate(project, source)
   const liveHits = useMemo(() => (drum ? drumHits(drum, project.bars, rate) : []), [drum, project.bars, rate])
-  const hits = preview ? liveHits : clip?.kind === 'drums' ? clip.hits : null
-  const kit = preview ? drum.kit : clip?.kind === 'drums' ? clip.kit : null
-  const clipKind = preview ? 'drums' : clip?.kind
+  const liveTab = useMemo(() => (tab ? tabNotes(tab, project.bars, rate) : []), [tab, project.bars, rate])
+  const hits = preview ? (drum ? liveHits : null) : clip?.kind === 'drums' ? clip.hits : null
+  const kit = preview ? drum?.kit : clip?.kind === 'drums' ? clip.kit : null
+  const notes = preview ? (tab ? liveTab : null) : synth ? clip.notes : null
+  const clipKind = preview ? source?.kind : synth && clip.patch.pluck ? 'tab' : clip?.kind
   const color = source ? COLORS[source.kind] : mic ? COLORS.mic : undefined
   const change = (v: Partial<Track>, group?: string) => track(port, v, group)
   const route = (id: string | null) => edit((p) => setInput(p, port, id))
@@ -166,7 +171,7 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
       <div className="menu-caption">Input</div>
       {project.modules.map(
         (m) =>
-          (m.kind === 'synth' || m.kind === 'drums') && (
+          isSource(m) && (
             <Item
               key={m.id}
               checked={m.id === t.source}
@@ -219,15 +224,11 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
       >
         Import audio…
       </Item>
-      {(synth || hits) && (
+      {(!!notes?.length || hits) && (
         <Item
           icon={<ArrowDownToLine />}
           onClick={() => {
-            download(
-              name + '.mid',
-              encodeMidi(project.tempo, synth ? clip.notes : [], hits ?? []),
-              'audio/midi',
-            )
+            download(name + '.mid', encodeMidi(project.tempo, notes ?? [], hits ?? []), 'audio/midi')
             close()
           }}
         >
@@ -334,7 +335,8 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
       >
         <span className="clip-grid" style={{ backgroundSize: 100 / project.bars + '% 100%' }} />
         {!clipKind && !isRecording && <Plus size={17} strokeWidth={1.8} />}
-        {synth && !preview && <Roll notes={clip.notes} beats={project.bars * 4} />}
+        {!!notes?.length && <Roll notes={notes} beats={project.bars * 4} />}
+        {preview && tab && !notes?.length && <span className="tab-waiting">Add frets to the tab</span>}
         {hits && kit && <DrumWave hits={hits} kit={kit} />}
         {clip?.kind === 'audio' && !preview && (
           <Wave peaks={clip.peaks} width={clip.duration / projectSeconds(project)} />

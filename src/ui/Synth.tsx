@@ -1,7 +1,8 @@
 import { useRef, useState } from 'react'
 import { AudioLines, ChevronDown, Keyboard, KeyboardMusic, Unplug } from 'lucide-react'
 import { clamp, WAVES, type Patch, type Synth } from '../../shared/model.ts'
-import { Item, Pop, Stepper, useEngine, useMode, useStudio } from './controls'
+import { Item, Pop, Stepper, useEngine, useStudio } from './controls'
+import { useMidiInput } from './MidiInput'
 import { ModuleShell } from './Module'
 
 export const keyCodes = [
@@ -215,8 +216,7 @@ function wavePath(kind: Patch['wave']) {
 export function SynthCard({ m }: { m: Synth }) {
   const { change, labels: showLabels, toggleLabels, selectedSynth, project } = useStudio()
   const target = selectedSynth === m.id && project.modules.filter((o) => o.kind === 'synth').length > 1
-  const engine = useMode()
-  const midi = engine.midiSource === m.id
+  const midi = useMidiInput(m)
   const patch = (value: Partial<Patch>, group?: string) =>
     change(m.id, { patch: { ...m.patch, ...value } }, group)
   return (
@@ -235,14 +235,13 @@ export function SynthCard({ m }: { m: Synth }) {
             Show key bindings
           </Item>
           <Item
-            icon={midi ? <Unplug /> : <KeyboardMusic />}
+            icon={midi.active ? <Unplug /> : <KeyboardMusic />}
             onClick={() => {
-              if (midi) engine.disconnectMidi()
-              else void engine.connectMidi(m.id)
+              midi.toggle()
               close()
             }}
           >
-            {midi ? 'Disconnect MIDI' : 'Connect MIDI keyboard'}
+            {midi.active ? 'Disconnect MIDI' : 'Connect MIDI keyboard'}
           </Item>
           <div className="rule" />
         </>
@@ -323,6 +322,7 @@ export function SynthCard({ m }: { m: Synth }) {
             <AudioLines size={15} />
             Arp
           </button>
+          {midi.control}
           <button
             className={'bindings' + (showLabels ? ' active' : '') + (target ? ' keys-target' : '')}
             aria-label="Toggle key bindings"
@@ -334,6 +334,7 @@ export function SynthCard({ m }: { m: Synth }) {
           </button>
         </div>
         <KeyboardView m={m} />
+        {midi.dialog}
       </div>
     </ModuleShell>
   )

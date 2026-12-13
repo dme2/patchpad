@@ -57,16 +57,7 @@ export function useMode() {
   const { engine } = useStudio()
   useSyncExternalStore(
     engine.subscribe,
-    () =>
-      engine.state +
-      '-' +
-      engine.midiSource +
-      '-' +
-      engine.clock?.port.id +
-      '-' +
-      engine.importing +
-      '-' +
-      engine.exporting,
+    () => engine.state + '-' + engine.clock?.port.id + '-' + engine.importing + '-' + engine.exporting,
   )
   return engine
 }
@@ -104,6 +95,14 @@ export function Glyph({ kind, size = 22 }: { kind: Kind; size?: number }) {
             strokeWidth="1.65"
           />
         ))}
+      {kind === 'tab' && (
+        <>
+          <path d="M2 4.5h20M2 9.5h20M2 14.5h20M2 19.5h20" strokeWidth="1.6" />
+          <path d="M3 3v18M21 3v18" strokeWidth="1.6" />
+          <circle cx="8" cy="14.5" r="2.45" fill="currentColor" stroke="none" />
+          <circle cx="15.5" cy="9.5" r="2.45" fill="currentColor" stroke="none" />
+        </>
+      )}
       {kind === 'recorder' && (
         <>
           <rect x="1.7" y="4.35" width="20.6" height="15.3" rx="2.6" />
@@ -279,11 +278,13 @@ export function Modal({
   close,
   children,
   wide,
+  className,
 }: {
   title: string
   close: () => void
   children: ReactNode
   wide?: boolean
+  className?: string
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -293,7 +294,7 @@ export function Modal({
   }, [])
   return createPortal(
     <dialog
-      className={wide ? 'wide' : ''}
+      className={className || (wide ? 'wide' : '')}
       ref={ref}
       aria-label={title}
       onCancel={(e) => {

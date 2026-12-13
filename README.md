@@ -1,6 +1,6 @@
 # Patchpad
 
-A patchable music whiteboard. Drag a synth, drum machine, four-track recorder, clock or notepad onto the canvas. Connect modules with cables, record notes and audio, and reopen a project from its own URL.
+A patchable music whiteboard. Drag a synth, drum machine, tab editor, four-track recorder, clock or notepad onto the canvas. Connect modules with cables, record notes and audio, and reopen a project from its own URL.
 
 **[Deployment notes](DEPLOYMENT.md)** cover hosting on an existing website, preserving project links and recordings, testing a release and rolling it back.
 
@@ -21,6 +21,8 @@ To start from source in production mode, run
 npm run build
 npm start
 ```
+
+For direct MIDI input on a local Mac, start the built app with `node server.js --mac-midi`. This optional mode needs macOS 12 or later and Apple Command Line Tools. Open [Patchpad locally](http://127.0.0.1:3210/), then choose **MIDI In → Mac MIDI** on a synth. [Controller setup and troubleshooting](HOSTING.md#play-a-synth-with-a-midi-controller) covers both input modes.
 
 To build the standalone distribution and a source archive, run
 
@@ -48,7 +50,13 @@ Read [Playing, saving, hosting and backups](HOSTING.md) for the recording workfl
 | Save immediately | Command/Ctrl+S |
 | Show help | ? |
 
+To play with a hardware controller, open [**MIDI In**](HOSTING.md#play-a-synth-with-a-midi-controller) beside **Arp** on a synth. Choose a device and channel, then press **Connect**. Recording captures chords, velocity and sustain pedal timing.
+
+If [pads work but piano keys seem silent](HOSTING.md#when-pads-work-but-piano-keys-seem-silent), use **Test input** to compare their pitches and channels. The last six presses appear even when a channel filter blocks playback.
+
 In the piano roll, click to add a note, drag to move, drag its right edge to resize, and use the arrow keys to nudge the selection. Backspace or Delete removes the selected note. Quantize snaps timing and lengths to the chosen subdivision.
+
+Choose **Tab** for [4-, 5- or 6-string tablature](HOSTING.md#write-a-tab). Select a cell, then enter a fret with the number keys or the fret pad. Use the arrows to move, **X** to damp, **Enter** to hear a chord and **Backspace** or **Delete** to clear. Paste plain-text tab into the grid to review it before applying.
 
 ## Tests
 
@@ -67,7 +75,9 @@ The optional WebKit suite uses `npx playwright install webkit` and `npm run test
 
 - `server.js` serves the built app, validates writes, handles optimistic revisions and stores WAVs in SQLite.
 - `shared/model.ts` contains project validation, starter data and sequencer timing. `shared/wiring.ts` handles instrument connections, clock routing and attached notes.
+- `shared/tab.ts` handles tunings, tab validation, text conversion and MIDI note timing. `src/ui/TabEditor.tsx` implements the grid and expanded editor.
 - `src/audio/` contains Web Audio instruments, capture, transport, take construction, MIDI clock and file encoders.
+- `src/audio/midiInput.ts` routes notes and sustain to synths. `src/ui/MidiInput.tsx` handles input selection and the silent test. `scripts/mac-midi.m`, `scripts/macMidi.js` and `src/audio/macMidi.ts` implement optional local CoreMIDI input.
 - `src/App.tsx`, `src/geometry.ts` and `src/ui/` implement canvas gestures, patching and component controls.
 - `src/session.ts` handles project URLs, save retries, local recovery and undo. `src/backup.ts` handles portable projects.
 - `backup.mjs` snapshots a live database. `scripts/release.mjs` packages the runnable server, frontend and notices.

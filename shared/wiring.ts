@@ -1,6 +1,6 @@
 import {
   clamp,
-  findSource,
+  isSource,
   setInput,
   type AuxInput,
   type BoardModule,
@@ -25,7 +25,7 @@ export function connections(p: Project): Connection[] {
     } else if (m.kind === 'note' && m.target) {
       const target = byId.get(m.target)
       if (target) result.push({ source: m, target, input: 'note' })
-    } else if ((m.kind === 'synth' || m.kind === 'drums') && m.clock) {
+    } else if (isSource(m) && m.clock) {
       const source = byId.get(m.clock)
       if (source) result.push({ source, target: m, input: 'clock' })
     }
@@ -44,8 +44,8 @@ export function connectionFor(p: Project, a: Port, b: Port): Connection | undefi
   if (input === 'note') {
     if (source.kind !== 'note' || target.kind === 'note') return
   } else if (input === 'clock') {
-    if (source.kind !== 'clock' || !findSource(p, target.id)) return
-  } else if (target.kind !== 'recorder' || !target.tracks[input] || !findSource(p, source.id)) return
+    if (source.kind !== 'clock' || !isSource(target)) return
+  } else if (target.kind !== 'recorder' || !target.tracks[input] || !isSource(source)) return
   return { source, target, input }
 }
 
@@ -57,7 +57,7 @@ export function setConnection(p: Project, { source, target, input }: Connection,
     modules: p.modules.map((m) => {
       if (input === 'note' && m.kind === 'note' && m.id === source.id)
         return { ...m, target: active ? target.id : undefined }
-      if (input === 'clock' && (m.kind === 'synth' || m.kind === 'drums') && m.id === target.id)
+      if (input === 'clock' && isSource(m) && m.id === target.id)
         return { ...m, clock: active ? source.id : undefined }
       return m
     }),

@@ -375,7 +375,7 @@ export function Dock({
             <div className="v-rule" />
           </>
         )}
-        {(['synth', 'drums', 'recorder', 'note', 'clock'] as const).map((kind, i) => (
+        {(['synth', 'drums', 'tab', 'recorder', 'note', 'clock'] as const).map((kind, i) => (
           <button
             key={kind}
             className="add"
@@ -390,7 +390,7 @@ export function Dock({
             <i style={{ color: COLORS[kind] }}>
               <Glyph kind={kind} size={23} />
             </i>
-            <span>{['Synth', 'Drums', 'Recorder', 'Note', 'Clock'][i]}</span>
+            <span>{['Synth', 'Drums', 'Tab', 'Recorder', 'Note', 'Clock'][i]}</span>
           </button>
         ))}
       </nav>
@@ -406,7 +406,7 @@ export function Dock({
               : from === 'note'
                 ? 'Choose a module to attach this note'
                 : from === 'clock'
-                  ? 'Choose a synth or drum machine'
+                  ? 'Choose a synth, drum machine or tab'
                   : wire.track === undefined
                     ? 'Choose a track input'
                     : 'Choose an instrument output'}
@@ -472,14 +472,21 @@ export function Help({ close }: { close: () => void }) {
         </p>
         <p>
           <b>Play and record</b>Select a synth to target it with the computer keyboard. Play with <kbd>A</kbd>{' '}
-          through <kbd>K</kbd> or use its piano. The red dot arms a track. Record runs for one pass. MIDI
-          stacks with existing notes. Drum and microphone takes replace the clip. Click a MIDI clip and choose
-          Edit piano roll to fix notes. Undo restores the previous take.
+          through <kbd>K</kbd> or use its piano. To play with a controller, open MIDI In beside Arp, choose
+          your device and press Connect. The red dot arms a track. Record runs for one pass. MIDI overdubs
+          from the synth stack with existing notes. Tab, drum and microphone takes replace the clip. Click a
+          MIDI clip and choose Edit piano roll to fix notes. Undo restores the previous take.
         </p>
         <p>
-          <b>Stay in sync</b>All instruments follow the project tempo. Patch a blue clock cable into a drum
-          machine or synth to change the rate of its live pattern or arpeggiator. Clear a recorded drum clip
-          to hear the live pattern again.
+          <b>Write a tab</b>Choose 4, 5 or 6 strings. Select a cell and type a fret from 0 to 24 or use the
+          pad. Arrow keys move between cells. Stack frets vertically for chords. Use X to damp a string or
+          Delete to clear a cell. Press Enter to hear a chord. Paste text into a selected cell to import a
+          riff.
+        </p>
+        <p>
+          <b>Stay in sync</b>All instruments follow the project tempo. Patch a blue clock cable to change the
+          rate of a live drum pattern, tab or arpeggiator. Clear a recorded drum or tab clip to hear live
+          edits again.
         </p>
         <p>
           <b>Keep your work</b>Save the link to reopen this board. Anyone who can reach this server and has

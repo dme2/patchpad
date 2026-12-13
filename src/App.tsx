@@ -35,6 +35,7 @@ import { Cables, StackCables } from './ui/Cables'
 import { connectionFor, inlet, moveWithNotes, portKey, setConnection } from '../shared/wiring.ts'
 import { SynthCard, keyCodes } from './ui/Synth'
 import { DrumsCard } from './ui/Drums'
+import { TabCard } from './ui/TabEditor'
 import { Recorder } from './ui/Recorder'
 import { ClockCard, NoteCard } from './ui/Extras'
 import { Dock, Header, Help, RenameDialog } from './ui/Chrome'
@@ -45,6 +46,8 @@ function renderModule(m: BoardModule) {
       return <SynthCard m={m} key={m.id} />
     case 'drums':
       return <DrumsCard m={m} key={m.id} />
+    case 'tab':
+      return <TabCard m={m} key={m.id} />
     case 'recorder':
       return <Recorder m={m} key={m.id} />
     case 'note':
@@ -94,6 +97,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
   const status = useSyncExternalStore(session.subscribe, () => session.state)
   const busy = useSyncExternalStore(engine.subscribe, () => engine.locked)
   const canvas = useRef<HTMLElement>(null)
+  const addedTab = useRef<string | undefined>(undefined)
   const file = useRef<HTMLInputElement>(null)
   const backup = useRef<HTMLInputElement>(null)
   const importPort = useRef<Port | undefined>(undefined)
@@ -163,6 +167,14 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
   useLayoutEffect(() => {
     if (auto) setView(fit(session.project.modules, area, session.project.strokes))
   }, [area, session, auto])
+  useLayoutEffect(() => {
+    if (!addedTab.current) return
+    const field = canvas.current?.querySelector<HTMLInputElement>(
+      '[data-module="' + addedTab.current + '"] .tab-fret-input',
+    )
+    field?.focus({ preventScroll: true })
+    addedTab.current = undefined
+  }, [project.modules])
   useEffect(() => {
     document.title = project.title + ' · Patchpad'
   }, [project.title])
@@ -225,7 +237,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
   }
   const rename = (id?: string) => setDialog({ type: 'rename', id })
   const remove = (id: string) => {
-    engine.releaseKeys()
+    engine.releaseKeys(id)
     edit((p) => removeModule(p, id))
     cancel()
     toast('Module removed · Undo to restore')
@@ -354,6 +366,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
       count = 2
     while (names.has(name)) name = m.name.slice(0, 44) + ' ' + count++
     const next = { ...m, name, ...place }
+    if (m.kind === 'tab') addedTab.current = m.id
     edit((p) => ({ ...p, modules: [...p.modules, next] }))
     if (!session.project.modules.some((o) => o.id === m.id)) return
     if (m.kind === 'synth') focusSynth(m.id)
@@ -519,7 +532,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
         dialog ||
         document.querySelector('.pop,dialog[open]') ||
         el instanceof HTMLTextAreaElement ||
-        (el instanceof HTMLInputElement && el.type !== 'range') ||
+        (el instanceof HTMLInputElement && el.type !== 'range' && !el.matches('.tab-fret-input')) ||
         el.isContentEditable
       )
         return
@@ -536,6 +549,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
         return
       }
       if (e.altKey || e.repeat) return
+      if (el.closest('.tab-grid') && !['Space', 'Escape', 'KeyR'].includes(e.code)) return
       if (e.key === 'Escape') {
         if (wire) cancel()
         else if (hand || ink.settings.mode) pan(false)

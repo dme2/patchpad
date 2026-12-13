@@ -843,7 +843,7 @@ test.describe('touch cables', () => {
     await tap('Add Clock')
     await expect(page.locator('.module.clock')).toBeInViewport({ ratio: 0.9 })
     await tap('Clock output')
-    await expect(page.getByText('Choose a synth or drum machine')).toBeVisible()
+    await expect(page.getByText('Choose a synth, drum machine or tab')).toBeVisible()
     const pad = button(page, 'Kick step 1')
     await pad.evaluate((el) => el.scrollIntoView({ block: 'center' }))
     const pos = await center(pad)

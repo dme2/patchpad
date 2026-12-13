@@ -4,15 +4,53 @@ import {
   drumHits,
   findSource,
   type Drums,
+  type MidiNote,
   type Patch,
   type Project,
+  type Tab,
   type Track,
 } from '../../shared/model.ts'
+import { TAB_PATCH, tabNotes } from '../../shared/tab.ts'
 
 export const secondsPerBeat = (p: Project) => 60 / p.tempo
 export const projectSeconds = (p: Project) => p.bars * 4 * secondsPerBeat(p)
 export const pitchHz = (midi: number) => 440 * 2 ** ((midi - 69) / 12)
 export type Release = (when: number) => void
+
+const strings = new WeakMap<BaseAudioContext, PeriodicWave>()
+// Pick position shapes the harmonics. The upper partials fade more quickly
+// than the fundamental, and a new attack on a string damps its last note.
+function playPluck(bus: AudioNode, key: number, level: number, at: number): Release {
+  const ctx = bus.context
+  let wave = strings.get(ctx)
+  if (!wave) {
+    const partials = new Float32Array(48)
+    for (let i = 1; i < partials.length; i++)
+      partials[i] = (Math.sin(Math.PI * i * 0.22) * Math.sin(Math.PI * i * 0.68)) / i ** 1.18
+    wave = ctx.createPeriodicWave(new Float32Array(partials.length), partials)
+    strings.set(ctx, wave)
+  }
+  const pitch = Math.min(pitchHz(key), ctx.sampleRate * 0.48)
+  const string = ctx.createOscillator()
+  string.setPeriodicWave(wave)
+  string.frequency.value = pitch
+  const tone = ctx.createBiquadFilter()
+  tone.type = 'lowpass'
+  tone.Q.value = 0.35
+  tone.frequency.setValueAtTime(Math.min(ctx.sampleRate * 0.48, 1200 + 18 * pitch), at)
+  tone.frequency.setTargetAtTime(Math.min(ctx.sampleRate * 0.48, 110 + 3.2 * pitch), at + 0.008, 0.09)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, at)
+  amp.gain.linearRampToValueAtTime(level * 0.37, at + 0.003)
+  amp.gain.setTargetAtTime(0, at + 0.003, 0.52)
+  string.connect(tone).connect(amp).connect(bus)
+  string.start(at)
+  return (when) => {
+    const stop = Math.max(when, at + 0.012)
+    amp.gain.setTargetAtTime(0, stop, 0.009)
+    string.stop(stop + 0.07)
+  }
+}
 
 // The live keyboard and sequencer use the same envelope and oscillator bank.
 export function playVoice(
@@ -23,6 +61,7 @@ export function playVoice(
   volume: number,
   at: number,
 ): Release {
+  if (patch.pluck) return playPluck(bus, key, velocity * volume, at)
   const ctx = bus.context
   const filter = ctx.createBiquadFilter()
   filter.type = 'lowpass'
@@ -171,6 +210,18 @@ export function isAudible(t: Track, solo: boolean) {
 export const hasSolo = (p: Project) =>
   p.modules.some((m) => m.kind === 'recorder' && m.tracks.some((t) => t.solo))
 
+// Live transport schedules small slices repeatedly. Reuse the expanded
+// tablature until the immutable input, project length or clock rate changes.
+const tabCache = new WeakMap<Tab, { bars: number; rate: number; notes: MidiNote[] }>()
+function tabSequence(tab: Tab, project: Project) {
+  const rate = clockRate(project, tab)
+  const cached = tabCache.get(tab)
+  if (cached && cached.bars === project.bars && cached.rate === rate) return cached.notes
+  const notes = tabNotes(tab, project.bars, rate)
+  tabCache.set(tab, { bars: project.bars, rate, notes })
+  return notes
+}
+
 // Schedule one half-open time range within a single pass. 'zero' is the audio
 // context time at its downbeat, including when playback starts mid-project.
 export function schedule(
@@ -196,6 +247,19 @@ export function schedule(
       if (inside(h.at * beat)) playDrum(bus, config.kit, h.lane, level, zero + h.at * beat)
     }
   }
+  const melody = (bus: AudioNode, notes: MidiNote[], patch: Patch, level: number, highlight?: string) => {
+    for (const n of notes) {
+      const start = n.at * beat
+      const finish = Math.min(n.at + n.length, p.bars * 4) * beat
+      const resuming = options.start && start < from && finish > from
+      if (!inside(start) && !resuming) continue
+      const time = zero + Math.max(start, from)
+      const duration = finish - Math.max(start, from)
+      const release = playVoice(bus, patch, n.key, n.velocity, level, time)
+      release(time + duration)
+      if (highlight) options.onKey?.(highlight, n.key, time, duration)
+    }
+  }
   for (const m of p.modules)
     if (m.kind === 'recorder') {
       m.tracks.forEach((track, i) => {
@@ -209,26 +273,12 @@ export function schedule(
         const replacing = options.recording && track.armed && track.source
         if (source?.kind === 'drums' && (!clip || replacing)) {
           drums(bus, source, level * source.volume)
+        } else if (source?.kind === 'tab' && (!clip || replacing)) {
+          melody(bus, tabSequence(source, p), TAB_PATCH, level * source.volume)
         } else if (clip?.kind === 'synth' && (!replacing || source?.kind === 'synth')) {
           const voice = source?.kind === 'synth' ? source : undefined
-          for (const n of clip.notes) {
-            const start = n.at * beat
-            const finish = Math.min(n.at + n.length, p.bars * 4) * beat
-            const resuming = options.start && start < from && finish > from
-            if (!inside(start) && !resuming) continue
-            const time = zero + Math.max(start, from)
-            const duration = finish - Math.max(start, from)
-            const release = playVoice(
-              bus,
-              voice?.patch ?? clip.patch,
-              n.key,
-              n.velocity,
-              level * (voice?.volume ?? 0.74),
-              time,
-            )
-            release(time + duration)
-            if (voice && active) options.onKey?.(voice.id, n.key, time, duration)
-          }
+          const volume = source?.kind === 'tab' ? source.volume : (voice?.volume ?? 0.74)
+          melody(bus, clip.notes, voice?.patch ?? clip.patch, level * volume, active ? voice?.id : undefined)
         } else if (clip?.kind === 'drums' && !replacing) {
           for (const h of clip.hits)
             if (inside(h.at * beat))
@@ -248,6 +298,8 @@ export function schedule(
   for (const m of p.modules)
     if (m.kind === 'drums' && !connected.has(m.id) && !solo) {
       drums(destination, m, m.volume * 0.85)
+    } else if (m.kind === 'tab' && !connected.has(m.id) && !solo) {
+      melody(destination, tabSequence(m, p), TAB_PATCH, m.volume * 0.85)
     }
   if (p.click)
     for (let i = 0; i < p.bars * 4; i++)

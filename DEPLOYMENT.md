@@ -124,6 +124,8 @@ curl -sS -u patchpad -o /dev/null -w '%{http_code}\n' https://example.com/music/
 3. Restart the service and reopen the same link. Repeat after the first redeploy to confirm the volume persists. The home page alone cannot verify this.
 4. Check [microphone permission](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) and, if used, [Web MIDI support](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/requestMIDIAccess) on the intended device. Both require a secure browser context.
 
+For a hosted site, keep the standard start command. Visitors use **MIDI In → Test input** to check their own controller in a supported browser. The optional `--mac-midi` flag is for local playback on the Mac running Patchpad. Leave it off on web servers.
+
 ## 5. Move projects and make backups
 
 **One board, new URL.** On the old server, choose **Download project** from the project menu. On the new server choose **Import project** and select the `.patchpad` file. The board and referenced recordings receive a new project address.

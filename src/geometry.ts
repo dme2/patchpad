@@ -1,5 +1,6 @@
 import {
   clamp,
+  isSource,
   portLocation,
   SIZES,
   type AuxInput,
@@ -213,7 +214,7 @@ export function positionFor(modules: BoardModule[], m: BoardModule, view: View, 
         p.y < o.y + SIZES[o.kind].h + gap,
     )
   if (available(start)) return start
-  const sources = modules.filter((n) => n.kind === 'synth' || n.kind === 'drums')
+  const sources = modules.filter(isSource)
   const recorder = modules.find((o) => o.kind === 'recorder')
   const preferred: Point[] = []
   if (m.kind === 'clock' && sources.length) {
@@ -228,7 +229,7 @@ export function positionFor(modules: BoardModule[], m: BoardModule, view: View, 
       y: Math.min(...sources.map((o) => o.y)) + 46,
     })
   }
-  if (m.kind === 'synth' || m.kind === 'drums') {
+  if (isSource(m)) {
     if (!sources.length && recorder) preferred.push({ x: recorder.x - 164 - w, y: recorder.y - 46 })
     for (const source of sources) {
       const x = source.x + SIZES[source.kind].w - w
@@ -240,6 +241,15 @@ export function positionFor(modules: BoardModule[], m: BoardModule, view: View, 
   if (m.kind === 'note' && recorder)
     preferred.push({ x: recorder.x + 68, y: recorder.y + SIZES.recorder.h + 44 })
   const preferredSpot = preferred.find(available)
+  // A wide canvas often has more room beside an existing instrument stack.
+  if (m.kind === 'tab' && sources.length >= 2) {
+    const left = Math.min(...sources.map((o) => o.x))
+    const top = Math.min(...sources.map((o) => o.y))
+    const bottom = Math.max(...sources.map((o) => o.y + SIZES[o.kind].h))
+    const side = { x: left - w - 80, y: Math.round((top + bottom - h) / 2) }
+    const scale = (pt: Point) => fit([...modules, { ...m, ...pt }], area).zoom
+    if (available(side) && (!preferredSpot || scale(side) > scale(preferredSpot))) return side
+  }
   if (preferredSpot) return preferredSpot
   const candidates = modules
     .flatMap((o) => [

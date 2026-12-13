@@ -44,7 +44,7 @@ export function waveformPeaks(channels: Float32Array[], bins = 1024) {
 }
 
 // Format 0, 480 ticks per quarter. Drum notes follow the GM percussion mapping.
-export function encodeMidi(tempo: number, notes: MidiNote[], hits: DrumHit[] = []) {
+export function encodeMidi(tempo: number, notes: MidiNote[], hits: DrumHit[] = [], endBeat = 0) {
   const events: Array<{ tick: number; message: number[] }> = []
   const add = (start: number, key: number, length: number, velocity: number, channel: number) => {
     const tick = Math.round(start * 480)
@@ -54,6 +54,11 @@ export function encodeMidi(tempo: number, notes: MidiNote[], hits: DrumHit[] = [
   for (const n of notes) add(n.at, n.key, n.length, n.velocity, 0)
   for (const h of hits) add(h.at, [36, 38, 42, 39][h.lane], 0.1, 0.8, 9)
   events.sort((a, b) => a.tick - b.tick || a.message[0] - b.message[0])
+  // Preserve written rests when exporting a whole phrase.
+  events.push({
+    tick: Math.max(events.at(-1)?.tick ?? 0, Math.round(endBeat * 480)),
+    message: [0xff, 0x2f, 0],
+  })
   const duration = Math.round(60_000_000 / tempo)
   const track = [0, 0xff, 0x51, 3, duration >> 16, (duration >> 8) & 255, duration & 255]
   let last = 0
@@ -64,7 +69,6 @@ export function encodeMidi(tempo: number, notes: MidiNote[], hits: DrumHit[] = [
     track.push(...digits, ...e.message)
     last = e.tick
   }
-  track.push(0, 0xff, 0x2f, 0)
   const n = track.length
   return new Uint8Array([
     77,

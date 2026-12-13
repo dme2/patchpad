@@ -275,7 +275,7 @@ export function ClockCard({ m }: { m: Extract<BoardModule, { kind: 'clock' }> })
           className="clock-rate"
           role="group"
           aria-label="Cable rate"
-          title="Sets the speed of connected drum patterns and arpeggiators"
+          title="Sets the speed of connected drum patterns, tabs and arpeggiators"
         >
           <span>Rate</span>
           {CLOCK_RATES.map((rate) => (

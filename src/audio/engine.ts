@@ -10,10 +10,13 @@ import {
   type Port,
   type Project,
   type Synth,
+  type Tab,
 } from '../../shared/model.ts'
+import { TAB_PATCH } from '../../shared/tab.ts'
 import type { Session } from '../session.ts'
 import { Microphone, storeAudio } from './capture.ts'
 import { MidiClock } from './midiClock'
+import { MidiInputs, type MidiDevice } from './midiInput.ts'
 import { Take } from './take.ts'
 import { download, encodeWave } from './codec.ts'
 import {
@@ -70,14 +73,14 @@ export class Engine {
   private flashing: Flash[] = []
   private arpThrough = 0
   private arpOrigin = 0
-  private midi?: MIDIAccess
-  midiSource?: string
+  readonly midi: MidiInputs
   clock?: MidiClock
   importing = false
   exporting = false
 
   constructor(session: Session) {
     this.session = session
+    this.midi = new MidiInputs(this.keyDown, this.keyUp)
     window.addEventListener('blur', () => this.releaseKeys())
     window.addEventListener('pagehide', () => {
       void this.stop()
@@ -99,7 +102,8 @@ export class Engine {
       }
       if (this.clock && !session.project.modules.some((m) => m.id === this.clock?.module))
         this.disconnectClock()
-      if (this.midiSource && !findSource(this.p, this.midiSource)) this.disconnectMidi()
+      for (const id of this.midi.targets)
+        if (findSource(session.project, id)?.kind !== 'synth') this.midi.disconnect(id)
     })
   }
   // The piano roll can preview its unsaved changes against the rest of the board.
@@ -375,7 +379,12 @@ export class Engine {
     const now = this.ctx?.currentTime || 0
     return this.flashing.some((f) => f.id === id && f.key === key && f.start <= now && f.end > now)
   }
-  private monitorLevel(source: Synth) {
+  previewString(tab: Tab, key: number) {
+    const ctx = this.getContext()
+    const release = playVoice(this.master!, TAB_PATCH, key, 0.84, this.monitorLevel(tab), ctx.currentTime)
+    release(ctx.currentTime + 0.36)
+  }
+  private monitorLevel(source: Synth | Tab) {
     const solo = hasSolo(this.p)
     let sum = 0,
       linked = false
@@ -395,13 +404,18 @@ export class Engine {
     const ctx = this.getContext()
     const now = ctx.currentTime
     const note: Key = { id, key, velocity }
+    const startArp = source.arp && !this.active && ![...this.held.values()].some((k) => !k.off)
     if (!source.arp) {
       note.off = playVoice(this.master!, source.patch, key, velocity, this.monitorLevel(source), now)
       this.take?.noteOn(token, id, key, velocity, (now - this.zero) / secondsPerBeat(this.p))
-    } else if (!this.active && ![...this.held.values()].some((k) => !k.off)) {
-      this.arpOrigin = this.arpThrough = now
     }
     this.held.set(token, note)
+    if (startArp) {
+      // A USB packet can contain both the press and release before the next
+      // timer tick. Sound the first step now and let the clock handle repeats.
+      this.arpOrigin = this.arpThrough = now
+      this.playArp(now, now + 0.001)
+    }
     this.beginTimer()
     this.update()
   }
@@ -414,8 +428,9 @@ export class Engine {
     this.held.delete(token)
     this.update()
   }
-  releaseKeys = () => {
-    for (const key of this.held.keys()) this.keyUp(key)
+  releaseKeys = (synth?: string) => {
+    this.midi.release(synth)
+    for (const [token, note] of this.held) if (!synth || note.id === synth) this.keyUp(token)
   }
   private playArp(now: number, end: number) {
     const beat = secondsPerBeat(this.p)
@@ -484,46 +499,23 @@ export class Engine {
     this.clock = undefined
     this.update()
   }
-  connectMidi = async (sourceId: string) => {
-    if (!navigator.requestMIDIAccess) {
-      this.notice('Web MIDI is unavailable in this browser. Try Chrome over HTTPS or localhost.')
-      return
-    }
+  connectMidi = (synth: string, port: MidiDevice | null, channel = 0) => {
+    // Unlock audio from the Connect gesture before any hardware events arrive.
+    this.getContext()
+    this.midi.connect(synth, port, channel)
+  }
+  requestMidi = async () => {
+    if (!window.isSecureContext) return 'Open Patchpad over HTTPS or on localhost to use a MIDI controller.'
+    if (!navigator.requestMIDIAccess)
+      return 'This browser does not support Web MIDI. Try opening this board in Chrome or Edge.'
     try {
       this.getContext()
-      const midi = await navigator.requestMIDIAccess()
-      this.disconnectMidi()
-      this.midi = midi
-      this.midiSource = sourceId
-      const connect = () => {
-        this.releaseKeys()
-        for (const port of midi.inputs.values()) {
-          port.onmidimessage = (e) => {
-            if (!e.data) return
-            const [msg, key, vol] = e.data
-            const token = 'midi-' + port.id + '-' + (msg & 15) + '-' + key
-            if ((msg & 240) === 144 && vol) this.keyDown(sourceId, token, key, vol / 127)
-            else if ((msg & 240) === 128 || (msg & 240) === 144) this.keyUp(token)
-            else if ((msg & 240) === 176 && (key === 123 || key === 120)) this.releaseKeys()
-          }
-        }
-      }
-      midi.onstatechange = connect
-      connect()
-      this.notice(midi.inputs.size ? 'MIDI keyboard connected' : 'Listening for a MIDI keyboard')
-      this.update()
-    } catch {
-      this.notice('Unable to connect MIDI. Check browser permissions.')
+      if (!this.midi.watching) return await navigator.requestMIDIAccess()
+    } catch (error) {
+      if (error instanceof DOMException && ['SecurityError', 'NotAllowedError'].includes(error.name))
+        return 'MIDI access was blocked. Allow MIDI for this site in your browser settings, then try again.'
+      return 'Could not access MIDI devices. Check your controller and browser permissions, then try again.'
     }
-  }
-  disconnectMidi = () => {
-    if (!this.midi) return
-    this.releaseKeys()
-    this.midi.onstatechange = null
-    for (const port of this.midi.inputs.values()) port.onmidimessage = null
-    this.midiSource = undefined
-    this.midi = undefined
-    this.update()
   }
 
   importAudio = async (file: File, port: Port) => {

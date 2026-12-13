@@ -9,6 +9,7 @@ import {
   type MidiNote,
   type Project,
 } from '../../shared/model.ts'
+import { TAB_PATCH, tabNotes } from '../../shared/tab.ts'
 
 export class Take {
   project: Project
@@ -53,6 +54,14 @@ export class Take {
         return { ...current, clip: mic }
       }
       const input = findSource(this.project, track.source)
+      if (input?.kind === 'tab') {
+        const notes = tabNotes(input, this.project.bars, clockRate(this.project, input))
+          .filter((n) => n.at < until)
+          .map((n) => ({ ...n, length: Math.min(n.length, until - n.at) }))
+        if (!notes.length) return current
+        changed = true
+        return { ...current, clip: { kind: 'synth', patch: TAB_PATCH, notes } }
+      }
       if (input?.kind === 'synth') {
         const notes = this.finished.get(input.id)?.filter((n) => n.at < until)
         if (!notes?.length) return current

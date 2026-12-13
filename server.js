@@ -5,6 +5,7 @@ import { resolve, dirname, extname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { allAudio, MAX_SECONDS, newProject, projectSchema } from './shared/model.ts'
+import { createMacMidi, isLocalMidiRequest } from './scripts/macMidi.js'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const dist = join(root, 'dist')
@@ -197,12 +198,14 @@ export async function createApp({
   file = process.env.PATCHPAD_DB || join(root, 'data', 'patchpad.sqlite'),
   password = process.env.PATCHPAD_PASSWORD,
   dev = false,
+  macMidi,
   basePath = process.env.PATCHPAD_PATH || '',
 } = {}) {
   const mount = basePath.replace(/\/+$/, '')
   if (!/^(?:\/[A-Za-z0-9_-]+)*$/.test(mount)) throw new Error('PATCHPAD_PATH must be a path like /music')
   const setBase = (html) => html.replace('<base href="/"', '<base href="' + mount + '/"')
   const db = storage(file)
+  const midiKey = macMidi ? randomUUID() : undefined
   const server = http.createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
     res.setHeader('Referrer-Policy', 'no-referrer')
@@ -221,6 +224,22 @@ export async function createApp({
       }
       if (!requested.pathname.startsWith(mount + '/')) return reply(res, 404, { error: 'Not found.' })
       const path = requested.pathname.substring(mount.length)
+      if (path === '/api/mac-midi' && macMidi) {
+        if (
+          req.method !== 'POST' ||
+          !isLocalMidiRequest(req) ||
+          req.headers.origin !== 'http://' + req.headers.host ||
+          req.headers['sec-fetch-site'] !== 'same-origin' ||
+          req.headers['x-patchpad-midi'] !== midiKey
+        )
+          return reply(res, 403, { error: 'Mac MIDI is only available in this local Patchpad window.' })
+        const { uid } = await read(req)
+        if (res.destroyed) return
+        if (uid === undefined) return reply(res, 200, await macMidi.list())
+        if (!Number.isInteger(uid) || uid < -2147483648 || uid > 2147483647)
+          return reply(res, 400, { error: 'Invalid MIDI source.' })
+        return macMidi.listen(uid, res)
+      }
       if (path.startsWith('/api/')) {
         if (req.headers['sec-fetch-site'] === 'cross-site' && req.method !== 'GET')
           throw new RequestError(403, 'Cross-site request denied.')
@@ -245,7 +264,12 @@ export async function createApp({
         'Content-Security-Policy',
         "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'",
       )
-      if (page) return res.end(setBase(readFileSync(filename, 'utf8')))
+      if (page) {
+        let html = setBase(readFileSync(filename, 'utf8'))
+        if (midiKey && isLocalMidiRequest(req))
+          html = html.replace('</head>', '<meta name="patchpad-mac-midi" content="' + midiKey + '" /></head>')
+        return res.end(html)
+      }
       createReadStream(filename)
         .on('error', () => res.destroy())
         .pipe(res)
@@ -295,6 +319,17 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     console.error('Run npm run build before npm start, or use npm run dev.')
     process.exit(1)
   }
-  const app = await createApp({ dev })
+  const macMidi = process.argv.includes('--mac-midi') ? createMacMidi(root, host) : undefined
+  const app = await createApp({ dev, macMidi })
+  if (macMidi) {
+    // End live input streams so the process can close SQLite and remove the
+    // temporary helper when this local server is stopped from the terminal.
+    const shutdown = () => {
+      app.close()
+      app.closeAllConnections()
+    }
+    process.once('SIGTERM', shutdown)
+    process.once('SIGINT', shutdown)
+  }
   app.listen(port, host, () => console.log('Patchpad running at http://' + host + ':' + app.address().port))
 }

@@ -1,6 +1,6 @@
 import { Copy, Ellipsis, GripVertical, Pencil, Trash2, Unplug } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { COLORS, portLocation, SIZES, type AuxInput, type BoardModule } from '../../shared/model.ts'
+import { COLORS, isSource, portLocation, SIZES, type AuxInput, type BoardModule } from '../../shared/model.ts'
 import { connectionFor, portKey, unplug } from '../../shared/wiring.ts'
 import { Glyph, Item, Level, Pop, tint, useMode, useStudio } from './controls'
 
@@ -17,7 +17,7 @@ export function ModuleShell({
 }) {
   const { beginDrag, rename, remove, duplicate, change, moving, focusSynth, project, wire } = useStudio()
   const engine = useMode()
-  const source = m.kind === 'synth' || m.kind === 'drums'
+  const source = isSource(m)
   const showClockInput = source && project.modules.some((o) => o.kind === 'clock')
   const showNoteInput =
     m.kind !== 'note' &&
@@ -137,19 +137,19 @@ export function Jack({
     track !== undefined
       ? !!color
       : aux === 'clock'
-        ? (m.kind === 'synth' || m.kind === 'drums') && !!m.clock
+        ? isSource(m) && !!m.clock
         : aux === 'note'
           ? project.modules.some((o) => o.kind === 'note' && o.target === m.id)
           : m.kind === 'note'
             ? !!m.target
             : m.kind === 'clock'
-              ? project.modules.some((o) => (o.kind === 'synth' || o.kind === 'drums') && o.clock === m.id)
+              ? project.modules.some((o) => isSource(o) && o.clock === m.id)
               : project.modules.some((r) => r.kind === 'recorder' && r.tracks.some((t) => t.source === m.id))
   const hint =
     m.kind === 'note'
       ? 'Drag to a module to attach this note'
       : m.kind === 'clock' && out
-        ? 'Patch to a drum machine or synth arpeggiator'
+        ? 'Patch to a drum machine, tab or synth arpeggiator'
         : 'Drag or click to patch'
   return (
     <>

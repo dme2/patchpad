@@ -562,7 +562,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
         else if (hand || ink.settings.mode) pan(false)
         else void engine.stop()
       } else if (e.code === 'Space') {
-        if (el.closest('.module-play, .clock-controls button')) return
+        if (el.closest('.module-play, .clock-controls button, .all-projects')) return
         e.preventDefault()
         engine.toggle()
       } else if (e.code === 'KeyR') engine.record()

@@ -18,7 +18,9 @@ The archive contains no personal data. This build already includes the runtime d
 
 ## Find a saved project
 
-Click the project name and choose **All projects**. The local library includes all boards in the current database, including demos, blank boards, duplicates and imports. It also works from another browser on this Mac. The menu keeps shortcuts to your four most recent other boards.
+Click **All projects** beside the project name in the top bar. On narrow screens, tap the folder icon. You can also choose **All projects** from the project menu, which keeps shortcuts to your four most recent other boards. Press **Escape** or click **Close** to return to your board.
+
+The local library includes all boards in the current database, including demos, blank boards, duplicates and imports. It also works from another browser on this Mac. If there are more than 50 results, click **Show all** beside the count to see them in one list or use the button at the bottom to load the next batch. Search and sorting always cover the entire library.
 
 Search by title, project link or the first few characters of the project ID. Sort by **Last edited**, **Newest first** or **Name A–Z**. Click a row to open that project or its link icon to copy the address. Use the refresh button to see work saved in another browser. A dash in the **Created** column means an older board was edited before Patchpad tracked creation dates.
 

@@ -203,7 +203,8 @@ a.secondary {
   align-items: center;
 }
 .identity {
-  gap: 15px;
+  container-type: inline-size;
+  gap: 13px;
   min-width: 0;
 }
 .brand {
@@ -216,9 +217,46 @@ a.secondary {
 .brand img {
   flex-shrink: 0;
 }
-.identity > .v-rule {
-  height: 24px;
-  margin-left: 3px;
+.all-projects {
+  flex: none;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  font-size: 13px;
+  letter-spacing: -0.2px;
+  font-weight: 560;
+  color: #484850;
+  gap: 6px;
+}
+.all-projects:not(:disabled):hover {
+  background: var(--hover);
+}
+@container (max-width: 398px) {
+  .identity .brand span {
+    display: none;
+  }
+}
+@container (max-width: 296px) {
+  .all-projects {
+    font-size: 12px;
+    padding: 0 6px;
+    gap: 4px;
+  }
+  .identity .project-name {
+    font-size: 13px;
+    gap: 5px;
+    padding-right: 4px;
+  }
+}
+@container (max-width: 249px) {
+  .all-projects {
+    width: 34px;
+    padding: 0;
+  }
+  .all-projects span {
+    display: none;
+  }
 }
 .project-name {
   min-width: 0;
@@ -1935,10 +1973,7 @@ kbd {
     gap: 9px;
   }
   .identity {
-    gap: 11px;
-  }
-  .identity > .v-rule {
-    margin: 0;
+    gap: 9px;
   }
   .brand {
     font-size: 19px;
@@ -1963,7 +1998,6 @@ kbd {
   }
 }
 @media (max-width: 1040px) {
-  .brand span,
   .save-state span {
     display: none;
   }
@@ -2001,9 +2035,6 @@ kbd {
   .transport .restart {
     display: none;
   }
-  .identity {
-    gap: 9px;
-  }
   .transport {
     gap: 6px;
   }
@@ -2029,6 +2060,11 @@ kbd {
     right: 10px;
   }
 }
+@media (min-width: 760px) and (max-width: 910px) {
+  .identity {
+    min-width: 208px;
+  }
+}
 @media (max-width: 759px) {
   :root {
     --header: 100px;
@@ -2039,7 +2075,7 @@ kbd {
     gap: 0;
   }
   .identity {
-    gap: 12px;
+    gap: 8px;
   }
   .brand {
     gap: 6px;
@@ -2050,15 +2086,12 @@ kbd {
     height: 28px;
     width: 28px;
   }
-  .brand span {
-    display: inline;
-  }
   .project-name {
     font-size: 13px;
     gap: 5px;
   }
   .save-area {
-    gap: 12px;
+    gap: 9px;
   }
   .share {
     height: 32px;
@@ -2136,9 +2169,6 @@ kbd {
 @media (max-width: 380px) {
   .topbar {
     padding: 0 10px;
-  }
-  .brand span {
-    display: none;
   }
   .transport .icon-button {
     width: 28px;

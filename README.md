@@ -15,7 +15,7 @@ npm run dev
 
 Open [http://127.0.0.1:3210](http://127.0.0.1:3210/). The development server runs both the API and Vite. The default database is `data/patchpad.sqlite`. Use `PATCHPAD_DB` to point development at a separate database.
 
-Bookmark [All projects](http://127.0.0.1:3210/projects) or choose **All projects** from the project menu. The library lists saved boards without creating a demo. Search by name or project link, sort by date or name, and copy links from the list. For website access, see [project library settings](HOSTING.md#find-a-saved-project).
+Click **All projects** beside the project name or bookmark the [project library](http://127.0.0.1:3210/projects). On narrow screens, use the folder icon. Search by name or project link, sort by date or name, and copy links from the list. For more than 50 results, **Show all** displays them in a single list. For website access, see [project library settings](HOSTING.md#find-a-saved-project).
 
 To start from source in production mode, run
 

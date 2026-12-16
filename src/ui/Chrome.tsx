@@ -179,7 +179,18 @@ export function Header({ navigate, copyLink }: HeaderProps) {
           <img src="mark.svg" alt="" width={33} height={33} />
           <span>Patchpad</span>
         </div>
-        <div className="v-rule" />
+        <button
+          className="all-projects"
+          type="button"
+          aria-label="Show all projects"
+          aria-haspopup="dialog"
+          title={engine.recordActive ? 'Finish the take before browsing projects' : 'Show all projects'}
+          disabled={engine.locked}
+          onClick={() => navigate('projects')}
+        >
+          <FolderOpen size={17} />
+          <span>All projects</span>
+        </button>
         <Pop
           label="Project menu"
           className="project-name"
@@ -290,7 +301,7 @@ export function Header({ navigate, copyLink }: HeaderProps) {
             </>
           )}
         >
-          <span>{project.title}</span>
+          <span title={project.title}>{project.title}</span>
           <ChevronDown size={15} />
         </Pop>
       </div>
@@ -574,8 +585,8 @@ export function Help({ close }: { close: () => void }) {
           the track menu. Clear a recorded tab clip to hear live tab edits again.
         </p>
         <p>
-          <b>Keep your work</b>Open the project menu and choose <strong>All projects</strong> to find a board
-          by name or link. Anyone who can reach this server and has the link can edit. Download a project file
+          <b>Keep your work</b>Choose <strong>All projects</strong> beside the project name to find a board by
+          name or link. Anyone who can reach this server and has the link can edit. Download a project file
           from the menu to move the whole board, including audio, to another server.
         </p>
         <div className="shortcuts">

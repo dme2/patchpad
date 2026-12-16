@@ -8,9 +8,59 @@ import {
   projectSchema,
   removeModule,
 } from '../shared/model.ts'
-import { connectionFor, connections, moveWithNotes, setConnection, unplug } from '../shared/wiring.ts'
+import {
+  connectionFor,
+  connections,
+  moveWithNotes,
+  playbackGroups,
+  playbackProject,
+  setConnection,
+  unplug,
+} from '../shared/wiring.ts'
 import { Take } from '../src/audio/take.ts'
 import { patchCable } from '../src/geometry.ts'
+
+test('playback follows only musical connections, in both directions and through shared sources', () => {
+  const p = newProject()
+  const [synth, drum, recorder, note] = p.modules
+  const clock = createModule('clock', 0, 0)
+  const tab = createModule('tab', 0, 0)
+  const other = createModule('recorder', 0, 0)
+  const isolated = createModule('recorder', 0, 0)
+  p.modules.push(clock, tab, other, isolated)
+  note.target = drum.id
+  drum.clock = clock.id
+  tab.clock = clock.id
+  other.tracks[0].source = synth.id
+  other.tracks[1].source = 'mic'
+  isolated.tracks[0].source = 'mic'
+  const groups = playbackGroups(p)
+  const linked = [synth, drum, recorder, clock, tab, other]
+  for (const m of linked) assert.equal(groups.get(m.id), groups.get(clock.id))
+  assert.deepEqual(groups.get(tab.id), new Set(linked.map((m) => m.id)))
+  assert.deepEqual(groups.get(isolated.id), new Set([isolated.id]))
+  assert.equal(groups.has(note.id), false)
+  assert.deepEqual(playbackProject(p, groups.get(tab.id)).modules, linked)
+  const detached = unplug(p, { module: recorder.id, track: 1 })
+  const split = playbackGroups(detached)
+  assert.deepEqual(split.get(recorder.id), new Set([synth.id, recorder.id, other.id]))
+  assert.deepEqual(split.get(drum.id), new Set([tab.id, drum.id, clock.id]))
+})
+
+test('a standalone phrase plays its own length and a linked group uses the board arrangement', () => {
+  const p = newProject()
+  const [, drums, recorder] = p.modules
+  const tab = createModule('tab', 0, 0)
+  p.modules.push(tab)
+  p.bars = 8
+  tab.measures.push(structuredClone(tab.measures[0]))
+  const groups = playbackGroups(p)
+  assert.equal(playbackProject(p, groups.get(drums.id)).bars, 8)
+  assert.equal(playbackProject(p, groups.get(tab.id)).bars, 2)
+  const detached = unplug(p, { module: recorder.id, track: 1 })
+  assert.equal(playbackProject(detached, playbackGroups(detached).get(drums.id)).bars, 1)
+  assert.equal(p.bars, 8)
+})
 
 test('cables have compatible sockets, persist in both directions and detach with deleted modules', () => {
   const p = newProject()

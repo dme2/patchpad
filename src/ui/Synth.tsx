@@ -1,7 +1,7 @@
-import { useRef, useState } from 'react'
+import { useRef, useState, useSyncExternalStore } from 'react'
 import { AudioLines, ChevronDown, Keyboard, KeyboardMusic, Unplug } from 'lucide-react'
 import { clamp, WAVES, type Patch, type Synth } from '../../shared/model.ts'
-import { Item, Pop, Stepper, useEngine, useStudio } from './controls'
+import { Item, Pop, Stepper, useStudio } from './controls'
 import { useMidiInput } from './MidiInput'
 import { ModuleShell } from './Module'
 
@@ -51,12 +51,16 @@ const labels = [
 ]
 const natural = [0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24]
 const black = [1, 3, 6, 8, 10, 13, 15, 18, 20, 22]
+const keys = [...natural, ...black]
 const pitchNames = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B']
 function KeyboardView({ m }: { m: Synth }) {
-  const engine = useEngine()
-  const { labels: showLabels } = useStudio()
+  const { engine, labels: showLabels } = useStudio()
   const touches = useRef(new Map<number, number>())
   const base = (m.octave + 1) * 12
+  // One bit per visible key keeps this keyboard idle while other groups play.
+  const pressed = useSyncExternalStore(engine.subscribe, () =>
+    keys.reduce((mask, k) => (engine.isPressed(m.id, base + k) ? mask | (1 << k) : mask), 0),
+  )
   const keyOn = (id: number, pitch: number) => {
     if (touches.current.get(id) === pitch) return
     const token = 'pointer' + id
@@ -88,7 +92,7 @@ function KeyboardView({ m }: { m: Synth }) {
       onPointerUp={(e) => keyOff(e.pointerId)}
       onPointerCancel={(e) => keyOff(e.pointerId)}
     >
-      {[...natural, ...black].map((k, i) => {
+      {keys.map((k, i) => {
         const pitch = base + k
         const name = pitchNames[k % 12] + (m.octave + Math.floor(k / 12))
         const sharp = i >= natural.length
@@ -97,7 +101,7 @@ function KeyboardView({ m }: { m: Synth }) {
           <button
             type="button"
             key={k}
-            className={(sharp ? 'black' : 'white') + (engine.isPressed(m.id, pitch) ? ' pressed' : '')}
+            className={(sharp ? 'black' : 'white') + (pressed & (1 << k) ? ' pressed' : '')}
             aria-label={'Play ' + name}
             data-pitch={pitch}
             title={name + (labels[k] ? ' · ' + labels[k] : '')}

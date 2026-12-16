@@ -26,8 +26,11 @@ Extract the ZIP and use the inner `Patchpad/` directory as the working directory
 | `PATCHPAD_PATH` | `/music` | Match the table above. Use only the path, without a domain. |
 | `PATCHPAD_DB` | `/var/lib/patchpad/projects.sqlite` | Use an absolute filename on the persistent volume, outside the release and public web directories. |
 | `PATCHPAD_PASSWORD` | Set privately | Choose a unique password in the host's secret settings or use an existing sign-in gate covering the entire app and API. |
+| `PATCHPAD_LIBRARY_PASSWORD` | Optional owner password | Set a separate secret to allow access to the complete project list from a hosted browser. |
 
 **A project URL grants edit access.** Anyone who can reach the app and has the link can read its notes, download audio and change the project. With no access gate, visitors can also create projects and upload audio. There are no individual accounts or view-only links. The built-in password uses [HTTP Basic authentication](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication#security_of_basic_authentication) and accepts any username. Use HTTPS and keep secrets out of URLs, source control and the web root.
+
+The library is at `/projects` or `/music/projects` under the example prefix. The default local app shows all boards on direct localhost connections. Hosted visitors see projects already known to their browser. Set `PATCHPAD_LIBRARY_PASSWORD` to enable **Unlock all projects** and require the secret for the full list, including locally. Keep that secret separate from the shared site password. It protects discovery of edit links. The site’s access gate still controls access to an individual project by URL.
 
 On a managed host, configure one instance, automatic restarts and the settings above. Continue to step 3 if you manage the proxy, or step 4 if the host handles HTTPS and routing.
 
@@ -121,8 +124,10 @@ curl -sS -u patchpad -o /dev/null -w '%{http_code}\n' https://example.com/music/
 
 1. Open the HTTPS URL in a browser. Edit a note, move a module and record or import a short audio clip. Wait for **Saved**.
 2. Use **Copy link**. Open that exact `/music/p/<id>` URL in a private window, sign in and check the note, cables and audio playback.
-3. Restart the service and reopen the same link. Repeat after the first redeploy to confirm the volume persists. The home page alone cannot verify this.
-4. Check [microphone permission](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia) and, if used, [Web MIDI support](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/requestMIDIAccess) on the intended device. Both require a secure browser context.
+3. Visit `/music/projects` in a fresh browser profile. Verify it starts without unrelated boards. If you set the library password, use **Unlock all projects** to find the saved board by name. Restart the service and reopen the same project link. Repeat after the first redeploy to confirm the volume persists.
+4. On the intended device, open **Audio** and try **Test input** and **Test output**. Check [microphone permission](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia), [speaker selection](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/selectAudioOutput) and, if used, [Web MIDI](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/requestMIDIAccess) over HTTPS. If your site sets a Permissions Policy, allow `microphone` and `speaker-selection` for the app’s own origin.
+
+Audio devices connect to each visitor’s browser. The web server needs no audio hardware or driver. Patchpad uses [Web Audio output selection](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/setSinkId) where available, then [media element routing](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/setSinkId) in browsers that support it. Other browsers follow the operating system’s output. The app stores device choices in browser storage and keeps them out of the project database.
 
 For a hosted site, keep the standard start command. Visitors use **MIDI In → Test input** to check their own controller in a supported browser. The optional `--mac-midi` flag is for local playback on the Mac running Patchpad. Leave it off on web servers.
 
@@ -130,7 +135,7 @@ For a hosted site, keep the standard start command. Visitors use **MIDI In → T
 
 **One board, new URL.** On the old server, choose **Download project** from the project menu. On the new server choose **Import project** and select the `.patchpad` file. The board and referenced recordings receive a new project address.
 
-**All boards, same IDs.** Save each important link before moving. Recent projects and drafts are local to the browser. Wait for **Saved** and pause editing during the move. In the original project folder, run `node backup.mjs` with the original `PATCHPAD_DB` setting. With the default local setup, this reads `data/patchpad.sqlite` and prints the new snapshot path under `backups/`.
+**All boards, same IDs.** The full library moves with SQLite. Recent shortcuts and recovery drafts stay in the browser. Wait for **Saved** and pause editing during the move. In the original project folder, run `node backup.mjs` with the original `PATCHPAD_DB` setting. With the default local setup, this reads `data/patchpad.sqlite` and prints the new snapshot path under `backups/`.
 
 Transfer the snapshot privately to the new host. With the destination service stopped, copy it to a **new, unused** database filename. Give the service user read and write access to the file and its directory. Set `PATCHPAD_DB` to that file, start the service and open `https://example.com/music/p/<original-id>`. Only the domain and path prefix change. A snapshot replaces the set of boards the service opens. Use individual imports to merge boards into an existing installation.
 

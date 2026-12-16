@@ -15,6 +15,8 @@ npm run dev
 
 Open [http://127.0.0.1:3210](http://127.0.0.1:3210/). The development server runs both the API and Vite. The default database is `data/patchpad.sqlite`. Use `PATCHPAD_DB` to point development at a separate database.
 
+Bookmark [All projects](http://127.0.0.1:3210/projects) or choose **All projects** from the project menu. The library lists saved boards without creating a demo. Search by name or project link, sort by date or name, and copy links from the list. For website access, see [project library settings](HOSTING.md#find-a-saved-project).
+
 To start from source in production mode, run
 
 ```sh
@@ -36,9 +38,12 @@ Read [Playing, saving, hosting and backups](HOSTING.md) for the recording workfl
 
 ## Controls
 
+Use **Play** in a drum machine, tab editor or recorder header to hear that component with everything linked by recorder or clock cables. Use the same button on any connected component to stop the group. [Separate groups](HOSTING.md#play-a-component-or-the-whole-board) can run independently. The top **Play** and **Stop** buttons control the whole board.
+
 | Action | Shortcut |
 | --- | --- |
-| Play or pause | Space |
+| Play or pause the board | Space |
+| Play or stop a tab and its connected components | Space in the tab grid |
 | Start or finish a take | R |
 | Stop playback, cancel a cable or leave drawing mode | Escape |
 | Play white keys from C through the next C | A S D F G H J K |
@@ -49,6 +54,12 @@ Read [Playing, saving, hosting and backups](HOSTING.md) for the recording workfl
 | Undo or redo | Command/Ctrl+Z, Command/Ctrl+Shift+Z |
 | Save immediately | Command/Ctrl+S |
 | Show help | ? |
+
+Turn on **1234** beside the metronome for a [one-bar count-in](HOSTING.md#make-a-first-recording). Press **Record** or **R** to hear four clicks before the take. **Stop** cancels the count. This browser remembers the setting.
+
+In the **Drum Machine**, choose **Make 4 bars** to edit four copies of your beat independently. **+4 bars** repeats the last four bars to [extend the drum loop](HOSTING.md#extend-a-drum-loop) up to 32 bars.
+
+Open [**Audio**](HOSTING.md#choose-audio-inputs-and-outputs) in the toolbar to choose a microphone or USB interface and an independent playback device. Test the input level and output sound there. A recorder track’s **Audio devices…** menu can also arm that track for mono or stereo recording.
 
 To play with a hardware controller, open [**MIDI In**](HOSTING.md#play-a-synth-with-a-midi-controller) beside **Arp** on a synth. Choose a device and channel, then press **Connect**. Recording captures chords, velocity and sustain pedal timing.
 
@@ -77,7 +88,8 @@ The optional WebKit suite uses `npx playwright install webkit` and `npm run test
 - `shared/model.ts` contains project validation, starter data and sequencer timing. `shared/wiring.ts` handles instrument connections, clock routing and attached notes.
 - `shared/tab.ts` handles tunings, tab validation, text conversion and MIDI note timing. `src/ui/TabEditor.tsx` implements the grid and expanded editor.
 - `src/audio/` contains Web Audio instruments, capture, transport, take construction, MIDI clock and file encoders.
+- `src/audio/devices.ts` selects browser inputs and outputs. `src/ui/AudioDevices.tsx` provides the picker and input meter. `public/capture.js` selects or mixes the input channels in the audio worklet.
 - `src/audio/midiInput.ts` routes notes and sustain to synths. `src/ui/MidiInput.tsx` handles input selection and the silent test. `scripts/mac-midi.m`, `scripts/macMidi.js` and `src/audio/macMidi.ts` implement optional local CoreMIDI input.
 - `src/App.tsx`, `src/geometry.ts` and `src/ui/` implement canvas gestures, patching and component controls.
-- `src/session.ts` handles project URLs, save retries, local recovery and undo. `src/backup.ts` handles portable projects.
+- `src/session.ts` handles project URLs, save retries, local recovery and undo. `src/ui/ProjectLibrary.tsx` provides the project list on the board and at `/projects`. `src/backup.ts` handles portable projects.
 - `backup.mjs` snapshots a live database. `scripts/release.mjs` packages the runnable server, frontend and notices.

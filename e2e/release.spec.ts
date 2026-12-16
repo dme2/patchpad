@@ -73,7 +73,11 @@ test('standalone package runs without npm or a source tree and restores a backup
     await server.close()
     server = undefined
     server = await serve(backupFile)
-    await page.goto(server.url + location)
+    await page.goto(server.url + '/music/projects')
+    const savedBoard = page.getByRole('link', { name: 'Open Midnight Loop' })
+    await expect(savedBoard).toHaveAttribute('href', server.url + location)
+    await savedBoard.click()
+    await expect(page).toHaveURL(server.url + location)
     await expect(page.locator('textarea')).toHaveValue('In the distributed build')
     await expect(page.getByRole('grid', { name: '5-string tablature, bar 1' })).toBeVisible()
     await expect(page.locator('[data-tab-cell="4-0"]')).toHaveText('12')

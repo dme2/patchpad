@@ -288,6 +288,22 @@ a.secondary {
 .time.rec span {
   color: var(--red);
 }
+.count-beats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  letter-spacing: 0;
+  font-size: 15px;
+}
+.count-beats span {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  border-radius: 6px;
+}
+.count-beats [aria-current] {
+  color: #fff;
+  background: #376ab1;
+}
 .tempo {
   height: 33px;
   padding: 0 6px;
@@ -302,13 +318,20 @@ a.secondary {
   color: #75757c;
   font-weight: 580;
 }
-.transport > .icon-button {
+.clicks .count-in {
+  font:
+    650 12px/1 Inter,
+    sans-serif;
+  letter-spacing: -0.4px;
+  font-variant-numeric: tabular-nums;
+}
+.transport .clicks .icon-button {
   color: #6d6d74;
 }
-.transport > .icon-button.active,
+.transport .clicks .icon-button.active,
 .clock .module-actions .icon-button.active {
   background: #e7f0ff;
-  color: #3e72b8;
+  color: #376ab1;
 }
 .save-area {
   justify-self: end;
@@ -747,6 +770,33 @@ a.secondary {
 .module-actions {
   gap: 10px;
 }
+.module-actions .module-play {
+  background: color-mix(in srgb, var(--accent) 12%, white);
+  color: color-mix(in srgb, var(--accent) 78%, black);
+}
+.module-actions .module-play:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 21%, white);
+}
+.module-actions .module-play[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--accent) 85%, black);
+  color: white;
+}
+.module-actions .module-play[aria-pressed='true']:not(:disabled):hover {
+  background: color-mix(in srgb, var(--accent) 72%, black);
+}
+.module-play .lucide-play {
+  margin-left: 2px;
+}
+@media (pointer: coarse) {
+  .module-actions .module-play {
+    position: relative;
+  }
+  .module-actions .module-play::after {
+    content: '';
+    position: absolute;
+    inset: -9px -6px;
+  }
+}
 .more {
   color: #686970;
 }
@@ -1044,6 +1094,20 @@ a.secondary {
 }
 
 /* Drum sequencer */
+.drum-extend {
+  gap: 4px;
+  min-height: 29px;
+  padding: 0 9px;
+  color: #a84417;
+  font-size: 12px;
+  font-weight: 590;
+  letter-spacing: -0.18px;
+  border: 1px solid #f5d9ca;
+  background: #fff6f1;
+}
+.drum-extend:not(:disabled):hover {
+  background: #ffe9de;
+}
 .drum-body {
   padding: 2px 19px 0;
 }
@@ -1079,6 +1143,59 @@ a.secondary {
   width: 31px;
   height: 30px;
   margin-left: 4px;
+}
+.drum-options.multi {
+  gap: 9px;
+}
+.drum-options.multi .kit {
+  min-width: 103px;
+  gap: 5px;
+}
+.drum-options.multi .swing {
+  gap: 7px;
+}
+.drum-options.multi .swing .slider {
+  width: 54px;
+}
+.drum-options.multi .dice {
+  margin-left: 0;
+}
+.drum-bars {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #f4f4f6;
+}
+.drum-bars button {
+  position: relative;
+  width: 27px;
+  height: 26px;
+  border-radius: 6px;
+  color: #5b5c62;
+  font-size: 12px;
+  font-weight: 590;
+  font-variant-numeric: tabular-nums;
+}
+.drum-bars .icon-button {
+  width: 22px;
+}
+.drum-bars button:not(:disabled):hover {
+  background: #e9e9ed;
+}
+.drum-bars button[aria-pressed='true'] {
+  color: #a23d11;
+  background: #ffdfce;
+}
+.drum-bars button[aria-current]::after {
+  content: '';
+  position: absolute;
+  bottom: 2px;
+  width: 9px;
+  height: 2px;
+  border-radius: 2px;
+  background: #cb511a;
 }
 .steps {
   display: flex;
@@ -1119,6 +1236,22 @@ a.secondary {
 .numbers {
   height: 16px;
   margin-bottom: 0;
+}
+.numbers .drum-position {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 580;
+  color: #6b6b74;
+}
+.numbers .drum-position.follow {
+  margin-block: -5px;
+  color: #ad481a;
+}
+.drum-position.follow:hover {
+  text-decoration: underline;
 }
 .step-number {
   display: grid;
@@ -1369,6 +1502,17 @@ a.secondary {
 .clip.drums {
   color: #f17842;
   background: #ffeadf;
+}
+.drum-live {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-size: 10px;
+  font-weight: 620;
+  background: #fff6f0;
+  color: #a23d11;
 }
 .clip.audio {
   color: #209480;
@@ -1998,6 +2142,9 @@ kbd {
   }
   .transport .icon-button {
     width: 28px;
+  }
+  .clicks .count-in {
+    font-size: 11px;
   }
   .transport {
     gap: 5px;

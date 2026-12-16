@@ -1,11 +1,18 @@
-import { projectSchema, type Project } from '../shared/model.ts'
+import { projectSchema, type Kind, type Project } from '../shared/model.ts'
 
 type Document = { id: string; revision: number; project: Project }
 type Recent = { id: string; title: string }
+export type ProjectSummary = Recent & {
+  created: number | null
+  modified: number
+  kinds: Kind[]
+  tempo: number
+}
+export type Library = { scope: 'all' | 'device'; canUnlock: boolean; projects: ProjectSummary[] }
 export type SaveState = 'saved' | 'saving' | 'offline' | 'conflict' | 'error'
 export type Edit = (current: Project) => Project
 
-class HttpError extends Error {
+export class HttpError extends Error {
   status: number
   constructor(message: string, status: number) {
     super(message)
@@ -24,20 +31,28 @@ const body = (data: unknown) => ({
   body: JSON.stringify(data),
 })
 const base = new URL(document.baseURI).pathname
-const storagePrefix = base === '/' ? 'patchpad:' : 'patchpad:' + base + ':'
+const route = location.pathname.slice(base.length)
+export const isLibraryPage = /^projects\/?$/.test(route)
+export const projectUrl = (id: string) => new URL('p/' + id, document.baseURI).href
+export const storagePrefix = base === '/' ? 'patchpad:' : 'patchpad:' + base + ':'
 const recentKey = storagePrefix + 'recent'
 export function recent(): Recent[] {
   try {
     const value = JSON.parse(localStorage.getItem(recentKey) || '[]')
     return Array.isArray(value)
-      ? value.filter((i) => typeof i.title === 'string' && /^[0-9a-f-]{36}$/.test(i.id))
+      ? value.filter(
+          (i) =>
+            typeof i?.title === 'string' &&
+            typeof i.id === 'string' &&
+            /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(i.id),
+        )
       : []
   } catch {
     return []
   }
 }
 function remember(id: string, title: string) {
-  const list = [{ id, title }, ...recent().filter((i) => i.id !== id)].slice(0, 15)
+  const list = [{ id, title }, ...recent().filter((i) => i.id !== id)]
   try {
     localStorage.setItem(recentKey, JSON.stringify(list))
   } catch {
@@ -45,12 +60,24 @@ function remember(id: string, title: string) {
   }
 }
 
+export function listProjects(signal: AbortSignal, current?: string, password?: string) {
+  const ids = new Set(recent().map((entry) => entry.id))
+  if (current) ids.add(current)
+  return json<Library>('api/projects/list', {
+    method: 'POST',
+    ...body({ ids: [...ids], password }),
+    signal,
+  })
+}
+
 export async function createProject(blank: boolean, from?: string, project?: Project) {
-  return json<Document>('api/projects', { method: 'POST', ...body({ blank, from, project }) })
+  const doc = await json<Document>('api/projects', { method: 'POST', ...body({ blank, from, project }) })
+  remember(doc.id, doc.project.title)
+  return doc
 }
 
 export async function openSession() {
-  const requested = /^p\/([\w-]+)\/?$/.exec(location.pathname.slice(base.length))?.[1]
+  const requested = /^p\/([\w-]+)\/?$/.exec(route)?.[1]
   const id = requested || recent()[0]?.id
   let doc: Document | undefined
   if (id) {
@@ -61,7 +88,7 @@ export async function openSession() {
     }
   }
   doc ??= await createProject(false)
-  history.replaceState({}, '', new URL('p/' + doc.id, document.baseURI).href)
+  history.replaceState({}, '', projectUrl(doc.id))
   return new Session(doc)
 }
 

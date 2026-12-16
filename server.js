@@ -5,7 +5,7 @@ import { resolve, dirname, extname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { allAudio, MAX_SECONDS, newProject, projectSchema } from './shared/model.ts'
-import { createMacMidi, isLocalMidiRequest } from './scripts/macMidi.js'
+import { createMacMidi, isLocalRequest } from './scripts/macMidi.js'
 
 const root = dirname(fileURLToPath(import.meta.url))
 const dist = join(root, 'dist')
@@ -90,8 +90,10 @@ function storage(file) {
     PRAGMA journal_mode=WAL;
     PRAGMA foreign_keys=ON;
     PRAGMA busy_timeout=5000;
+    BEGIN IMMEDIATE;
     CREATE TABLE IF NOT EXISTS projects (
-      id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, project TEXT NOT NULL, modified INTEGER NOT NULL
+      id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, project TEXT NOT NULL,
+      modified INTEGER NOT NULL, created INTEGER
     );
     CREATE TABLE IF NOT EXISTS audio (
       project TEXT REFERENCES projects(id) ON DELETE CASCADE,
@@ -99,6 +101,20 @@ function storage(file) {
       PRIMARY KEY (project,id)
     );
   `)
+  // Old databases only tracked the last save. An untouched board still
+  // has its original timestamp. Leave older edited boards' dates unknown.
+  if (
+    !db
+      .prepare('PRAGMA table_info(projects)')
+      .all()
+      .some((column) => column.name === 'created')
+  ) {
+    db.exec(`
+      ALTER TABLE projects ADD COLUMN created INTEGER;
+      UPDATE projects SET created=modified WHERE revision=1;
+    `)
+  }
+  db.exec('COMMIT')
   return db
 }
 
@@ -108,22 +124,59 @@ function validateProject(raw) {
   return result.data
 }
 
-async function api(db, req, res, path) {
+// A project URL is an edit capability. Outside the local app, only return
+// links already known to this browser unless the owner unlocks the library.
+async function listProjects(db, req, res, libraryPassword) {
+  const { ids = [], password } = await read(req)
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && uuid.test(id)))
+    throw new RequestError(400, 'Invalid project list.')
+  const local = isLocalRequest(req) && req.headers.origin === 'http://' + req.headers.host
+  const all = libraryPassword
+    ? typeof password === 'string' && samePassword(password, libraryPassword)
+    : local
+  if (password !== undefined && !all) throw new RequestError(403, 'Incorrect library password.')
+
+  // Read only the summary fields. The project document and recordings are
+  // fetched separately when the user actually opens a board.
+  const where = all ? '' : 'WHERE id IN (SELECT value FROM json_each(?))'
+  const rows = db
+    .prepare(
+      `
+    SELECT id, created, modified, json_extract(project, '$.title') AS title,
+      json_extract(project, '$.tempo') AS tempo,
+      (SELECT json_group_array(json_extract(value, '$.kind'))
+       FROM json_each(p.project, '$.modules')) AS kinds
+    FROM projects p ${where} ORDER BY modified DESC, rowid DESC
+  `,
+    )
+    .all(...(all ? [] : [JSON.stringify(ids)]))
+  reply(res, 200, {
+    scope: all ? 'all' : 'device',
+    canUnlock: !all && !!libraryPassword,
+    projects: rows.map((row) => ({ ...row, kinds: JSON.parse(row.kinds) })),
+  })
+}
+
+async function api(db, req, res, path, libraryPassword) {
   const [, , collection, id, section, asset, extra] = path.split('/')
   const missing = () => {
     throw new RequestError(404, 'Project or recording not found.')
   }
   if (collection !== 'projects' || extra !== undefined) missing()
+  if (path === '/api/projects/list' && req.method === 'POST')
+    return listProjects(db, req, res, libraryPassword)
   if (!id && req.method === 'POST' && !section) {
     const body = await read(req)
     const project = body.project ? validateProject(body.project) : newProject(body.blank === true)
     const key = randomUUID()
     db.exec('BEGIN IMMEDIATE')
     try {
-      db.prepare('INSERT INTO projects (id,project,modified) VALUES (?,?,?)').run(
+      const now = Date.now()
+      db.prepare('INSERT INTO projects (id,project,modified,created) VALUES (?,?,?,?)').run(
         key,
         JSON.stringify(project),
-        Date.now(),
+        now,
+        now,
       )
       for (const audio of allAudio(project)) {
         if (
@@ -183,20 +236,22 @@ async function api(db, req, res, path) {
   missing()
 }
 
+function samePassword(candidate, password) {
+  const digest = (value) => createHash('sha256').update(value).digest()
+  return timingSafeEqual(digest(candidate), digest(password))
+}
+
 function allowed(header, password) {
   if (!password) return true
   if (!header?.startsWith('Basic ')) return false
   const credentials = Buffer.from(header.slice(6), 'base64').toString()
-  const digest = (value) => createHash('sha256').update(value).digest()
-  return (
-    credentials.includes(':') &&
-    timingSafeEqual(digest(credentials.slice(credentials.indexOf(':') + 1)), digest(password))
-  )
+  return credentials.includes(':') && samePassword(credentials.slice(credentials.indexOf(':') + 1), password)
 }
 
 export async function createApp({
   file = process.env.PATCHPAD_DB || join(root, 'data', 'patchpad.sqlite'),
   password = process.env.PATCHPAD_PASSWORD,
+  libraryPassword = process.env.PATCHPAD_LIBRARY_PASSWORD,
   dev = false,
   macMidi,
   basePath = process.env.PATCHPAD_PATH || '',
@@ -227,7 +282,7 @@ export async function createApp({
       if (path === '/api/mac-midi' && macMidi) {
         if (
           req.method !== 'POST' ||
-          !isLocalMidiRequest(req) ||
+          !isLocalRequest(req) ||
           req.headers.origin !== 'http://' + req.headers.host ||
           req.headers['sec-fetch-site'] !== 'same-origin' ||
           req.headers['x-patchpad-midi'] !== midiKey
@@ -243,11 +298,11 @@ export async function createApp({
       if (path.startsWith('/api/')) {
         if (req.headers['sec-fetch-site'] === 'cross-site' && req.method !== 'GET')
           throw new RequestError(403, 'Cross-site request denied.')
-        return await api(db, req, res, path)
+        return await api(db, req, res, path, libraryPassword)
       }
       if (vite) return vite.middlewares(req, res)
       if (!['GET', 'HEAD'].includes(req.method)) return reply(res, 405, { error: 'Unsupported method.' })
-      const page = path === '/' || /^\/p\/[\w-]+\/?$/.test(path)
+      const page = path === '/' || /^\/projects\/?$/.test(path) || /^\/p\/[\w-]+\/?$/.test(path)
       const resource = page ? 'index.html' : path.substring(1)
       if (
         !/^(index\.html|mark\.svg|capture\.js|assets\/[\w.-]+)$/.test(resource) ||
@@ -266,7 +321,7 @@ export async function createApp({
       )
       if (page) {
         let html = setBase(readFileSync(filename, 'utf8'))
-        if (midiKey && isLocalMidiRequest(req))
+        if (midiKey && isLocalRequest(req))
           html = html.replace('</head>', '<meta name="patchpad-mac-midi" content="' + midiKey + '" /></head>')
         return res.end(html)
       }

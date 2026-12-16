@@ -18,6 +18,7 @@ export default defineConfig({
       HOST: '127.0.0.1',
       PATCHPAD_DB: ':memory:',
       PATCHPAD_PASSWORD: '',
+      PATCHPAD_LIBRARY_PASSWORD: '',
       PATCHPAD_PATH: '',
     },
     reuseExistingServer: false,

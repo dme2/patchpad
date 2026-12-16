@@ -12,8 +12,10 @@ import {
   FileAudio,
   FilePlus2,
   FolderOpen,
+  Library,
   Frame,
   Hand,
+  Headphones,
   LayoutList,
   Link2,
   LoaderCircle,
@@ -33,13 +35,29 @@ import {
 } from 'lucide-react'
 import { COLORS, NAMES, type Kind } from '../../shared/model.ts'
 import { recent } from '../session'
-import { Glyph, IconButton, Item, Modal, Pop, useEngine, useMode, useStudio } from './controls'
+import { Glyph, IconButton, Item, Modal, Pop, useAudioSettings, useMode, useStudio } from './controls'
 import { PenButton, PenTools, type Drawing } from './Ink'
 import { ClickToggle, Tap, TempoControl } from './Extras'
 
 function Time() {
-  const engine = useEngine()
-  const clock = Math.floor(engine.time * 100)
+  const engine = useMode()
+  const clock = useSyncExternalStore(engine.subscribe, () =>
+    engine.counting ? engine.countBeat : Math.floor(engine.time * 100),
+  )
+  if (engine.counting)
+    return (
+      <output
+        className="time count-beats"
+        aria-live="off"
+        aria-label={clock ? `Count-in beat ${clock} of 4` : 'Count-in'}
+      >
+        {[1, 2, 3, 4].map((beat) => (
+          <span key={beat} aria-current={clock === beat ? 'step' : undefined}>
+            {beat}
+          </span>
+        ))}
+      </output>
+    )
   const pad = (n: number) => String(n).padStart(2, '0')
   return (
     <output className={'time' + (engine.recording ? ' rec' : '')} aria-live="off" aria-label="Elapsed time">
@@ -51,6 +69,8 @@ function Time() {
 function Transport() {
   const { project } = useStudio()
   const engine = useMode()
+  const countIn = useSyncExternalStore(engine.subscribe, () => engine.countIn)
+  const playing = engine.active && !engine.counting
   return (
     <div className="transport" role="group" aria-label="Transport">
       <div className="buttons">
@@ -63,27 +83,33 @@ function Transport() {
           <SkipBack size={16} fill="currentColor" />
         </IconButton>
         <IconButton
-          label={engine.active ? (engine.recording ? 'Finish take' : 'Pause') : 'Play'}
-          className={'play' + (engine.active ? ' active' : '')}
-          disabled={engine.busy}
+          label={playing ? (engine.recording ? 'Finish take' : 'Pause') : 'Play'}
+          title={playing ? (engine.recording ? 'Finish take' : 'Pause entire board') : 'Play entire board'}
+          className={'play' + (playing ? ' active' : '')}
+          disabled={engine.busy || engine.counting}
           onClick={engine.toggle}
         >
           {engine.state === 'loading' ? (
             <LoaderCircle size={17} className="spin" />
-          ) : engine.active ? (
+          ) : playing ? (
             <Pause size={18} fill="currentColor" />
           ) : (
             <Play size={18} fill="currentColor" />
           )}
         </IconButton>
-        <IconButton label="Stop" disabled={engine.state === 'saving'} onClick={() => void engine.stop()}>
+        <IconButton
+          label="Stop"
+          title="Stop all playback"
+          disabled={engine.state === 'saving'}
+          onClick={() => void engine.stop()}
+        >
           <Square size={16} fill="currentColor" strokeWidth={2.5} />
         </IconButton>
         <IconButton
-          label={engine.recording ? 'Stop recording' : 'Record'}
-          className={'record' + (engine.recording ? ' active' : '')}
+          label={engine.counting ? 'Cancel count-in' : engine.recording ? 'Stop recording' : 'Record'}
+          className={'record' + (engine.recordActive ? ' active' : '')}
           disabled={engine.busy}
-          aria-pressed={engine.recording}
+          aria-pressed={engine.recordActive}
           onClick={engine.record}
         >
           <Circle size={16} fill="currentColor" strokeWidth={1.4} />
@@ -109,12 +135,27 @@ function Transport() {
             >
               Metronome
             </Item>
+            <Item checked={countIn} disabled={engine.locked} onClick={engine.toggleCountIn}>
+              1 bar count-in
+            </Item>
           </>
         )}
       >
         {project.tempo} <small>BPM</small>
       </Pop>
-      <ClickToggle />
+      <div className="buttons clicks">
+        <ClickToggle />
+        <IconButton
+          label="Count-in"
+          title="1 bar count-in before recording"
+          className={'count-in' + (countIn ? ' active' : '')}
+          aria-pressed={countIn}
+          disabled={engine.locked}
+          onClick={engine.toggleCountIn}
+        >
+          1234
+        </IconButton>
+      </div>
     </div>
   )
 }
@@ -124,7 +165,8 @@ interface HeaderProps {
   copyLink: () => Promise<boolean>
 }
 export function Header({ navigate, copyLink }: HeaderProps) {
-  const { project, session, rename } = useStudio()
+  const { project, session, rename, audioDevices } = useStudio()
+  const audio = useAudioSettings()
   const engine = useMode()
   const status = useSyncExternalStore(session.subscribe, () => session.state)
   const [copied, setCopied] = useState(false)
@@ -145,6 +187,16 @@ export function Header({ navigate, copyLink }: HeaderProps) {
           panelClass="project-menu"
           content={(close) => (
             <>
+              <Item
+                icon={<Library />}
+                disabled={engine.locked}
+                onClick={() => {
+                  close()
+                  navigate('projects')
+                }}
+              >
+                All projects
+              </Item>
               <Item
                 icon={<Pencil />}
                 onClick={() => {
@@ -221,6 +273,7 @@ export function Header({ navigate, copyLink }: HeaderProps) {
               )}
               {recent()
                 .filter((d) => d.id !== session.id)
+                .slice(0, 4)
                 .map((d) => (
                   <Item
                     key={d.id}
@@ -243,6 +296,23 @@ export function Header({ navigate, copyLink }: HeaderProps) {
       </div>
       <Transport />
       <div className="save-area">
+        <button
+          className={
+            'audio-button' + (audio.input.id || audio.output.id || audio.mode !== 'mono' ? ' custom' : '')
+          }
+          aria-label="Audio devices"
+          aria-haspopup="dialog"
+          disabled={engine.locked}
+          title={
+            engine.locked
+              ? 'Finish the take before changing audio devices'
+              : 'Audio devices · Input ' + audio.input.label + ' · Output ' + audio.output.label
+          }
+          onClick={() => audioDevices()}
+        >
+          <Headphones size={17} />
+          <span>Audio</span>
+        </button>
         <button
           className={'save-state' + (error ? ' problem' : '')}
           aria-label={error ? 'Unsaved' : saving ? 'Saving…' : 'Saved'}
@@ -468,14 +538,29 @@ export function Help({ close }: { close: () => void }) {
         </p>
         <p>
           <b>Patch a track</b>Drag a colored output to a recorder input, or tap both sockets. Click a cable to
-          disconnect it. Each track menu also offers microphone and file inputs.
+          disconnect it. Use Audio in the toolbar to choose a microphone, interface or speakers. To record
+          audio, choose Audio devices in the track menu and use the selected input on that track.
+        </p>
+        <p>
+          <b>Play a component</b>Press Play on a drum machine, tab editor or recorder to hear it with
+          everything connected by recorder or clock cables. Stop the group from any of its controls. Separate
+          groups can play independently. The top Play and Stop buttons control the whole board. In a tab grid,{' '}
+          <kbd>Space</kbd> plays or stops that tab’s group.
         </p>
         <p>
           <b>Play and record</b>Select a synth to target it with the computer keyboard. Play with <kbd>A</kbd>{' '}
           through <kbd>K</kbd> or use its piano. To play with a controller, open MIDI In beside Arp, choose
-          your device and press Connect. The red dot arms a track. Record runs for one pass. MIDI overdubs
-          from the synth stack with existing notes. Tab, drum and microphone takes replace the clip. Click a
-          MIDI clip and choose Edit piano roll to fix notes. Undo restores the previous take.
+          your device and press Connect. The red dot arms a track. Turn on <strong>1234</strong> beside the
+          metronome for four clicks before recording. Press Stop during the count to cancel. Record runs for
+          one pass. MIDI overdubs from the synth stack with existing notes. Tab, drum and microphone takes
+          replace the clip. Click a MIDI clip and choose Edit piano roll to fix notes. Undo restores the
+          previous take.
+        </p>
+        <p>
+          <b>Build a drum loop</b>Choose Make 4 bars to turn the repeating beat into four editable bars.
+          Select a numbered bar to edit it. Use +4 bars to copy the last four bars, up to 32. The arrows move
+          between groups. During playback, the small play arrow beside the step numbers resumes following the
+          beat.
         </p>
         <p>
           <b>Write a tab</b>Choose 4, 5 or 6 strings. Select a cell and type a fret from 0 to 24 or use the
@@ -485,13 +570,13 @@ export function Help({ close }: { close: () => void }) {
         </p>
         <p>
           <b>Stay in sync</b>All instruments follow the project tempo. Patch a blue clock cable to change the
-          rate of a live drum pattern, tab or arpeggiator. Clear a recorded drum or tab clip to hear live
-          edits again.
+          rate of a live drum pattern, tab or arpeggiator. Switch between a drum take and its live pattern in
+          the track menu. Clear a recorded tab clip to hear live tab edits again.
         </p>
         <p>
-          <b>Keep your work</b>Save the link to reopen this board. Anyone who can reach this server and has
-          the link can edit. Download a project file from the menu to move the whole board, including audio,
-          to another server.
+          <b>Keep your work</b>Open the project menu and choose <strong>All projects</strong> to find a board
+          by name or link. Anyone who can reach this server and has the link can edit. Download a project file
+          from the menu to move the whole board, including audio, to another server.
         </p>
         <div className="shortcuts">
           <span>

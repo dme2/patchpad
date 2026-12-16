@@ -12,9 +12,27 @@ Use Node.js 22.18 or newer. In the extracted Patchpad folder, run
 node server.mjs
 ```
 
-Open [Patchpad on this machine](http://127.0.0.1:3210/). The first visit creates a demo and gives it a unique URL. Bookmark that URL. The project menu can create a blank board, duplicate a board or reopen recent boards on the same browser. The link opens the saved project from any browser that can reach the same server.
+Open [Patchpad on this machine](http://127.0.0.1:3210/). The first visit creates a demo and gives it a unique URL. Bookmark that URL or [open the library](http://127.0.0.1:3210/projects) to browse existing projects without creating a demo.
 
 The archive contains no personal data. This build already includes the runtime dependencies. You can run the packaged app without installing npm packages. Leave the server running while using Patchpad. Stopping it does not delete the projects.
+
+## Find a saved project
+
+Click the project name and choose **All projects**. The local library includes all boards in the current database, including demos, blank boards, duplicates and imports. It also works from another browser on this Mac. The menu keeps shortcuts to your four most recent other boards.
+
+Search by title, project link or the first few characters of the project ID. Sort by **Last edited**, **Newest first** or **Name A–Z**. Click a row to open that project or its link icon to copy the address. Use the refresh button to see work saved in another browser. A dash in the **Created** column means an older board was edited before Patchpad tracked creation dates.
+
+For a site hosted at `/music`, bookmark `/music/projects`. Visitors see the projects their browser remembers. Set `PATCHPAD_LIBRARY_PASSWORD` in the server environment to offer **Unlock all projects**. Use a separate password for this list because anyone who unlocks it can access every edit link. **Lock library** returns to the browser’s list. Each project you open can still appear in the browser’s history and shortcuts.
+
+## Play a component or the whole board
+
+Press **Play** in the header of a drum machine, tab editor or recorder. When the component is on its own, only that component plays. An unplugged drum machine or tab editor follows its own phrase length. In the tab grid, **Space** does the same thing as the tab’s Play button.
+
+Recorder and clock cables link playback in both directions. For example, patch a tab and a drum machine into two tracks on one recorder. Press **Play** on any of the three to start all three on the same beat. Press the square on any of them to stop the group. Note attachments only link positions on the canvas.
+
+You can start a second group while the first keeps playing. Click a recorder’s ruler to cue its group or jump ahead during playback. If you unplug a cable, playback stays with the component you started. If you connect two playing groups, they follow the group you started first. The metronome follows one group at a time.
+
+Use **Play** in the top toolbar to bring the whole board together. The top **Stop** button stops all groups. **Record** still uses the board and its armed tracks. The optional count-in runs only before recording.
 
 ## Make a first recording
 
@@ -23,18 +41,43 @@ The archive contains no personal data. This build already includes the runtime d
 3. Drag an instrument's output to a recorder socket. You can also tap each socket, in either order, or choose an input from the track name. A new cable arms its track. Click the cable to disconnect it.
 4. Check the red arm buttons. Press **Record**, play, then press **Stop**. Recording also stops at the end of one pass. The bar count in the recorder controls the length. The loop button applies to playback.
 5. Click a MIDI clip and choose **Edit piano roll** to correct pitches or timing. Preview the mix before applying an edit. The track menu also exports MIDI files.
-6. For an audio take, choose **Microphone** in a track menu. The app requests permission when you start recording with a microphone track armed. The microphone does not play through the speakers. Multiple armed microphone tracks use the same input.
+6. For an audio take, click the track name and choose **Microphone** or the selected interface. Use **Audio devices…** in the same menu to change the input and arm that track. Patchpad asks for microphone access when needed.
 7. **M** mutes a track and **S** solos it. Use **Export mix as WAV** in the project menu to render one pass without the metronome.
 
-Synth overdubs add notes. Tab, drum and microphone takes replace the armed clip. A live drum pattern or tab repeats until you record a fixed take. Clear the clip to hear live edits again. Undo restores the previous take for the current editing session. Audio imports and microphone takes are limited to three minutes each. Playback uses the selected bar range and does not time-stretch recorded audio.
+For a **one-bar count-in**, turn on **1234** beside the metronome or choose **1 bar count-in** in the tempo menu. Press **Record** or **R**. The timer lights up four beats at the project tempo, with a click on each beat even if the metronome is off. Recording starts on the next downbeat and runs for the full selected length. Press **Stop** or **R** during the count to cancel and keep the previous take. The setting starts off and stays in this browser across projects.
+
+Synth overdubs add notes. Tab, drum and microphone takes replace the armed clip. A live drum pattern or tab repeats until you record a fixed take. Use **Play live drum pattern** in the track menu to hear drum edits again. For a tab, clear the recorded clip. Undo restores the previous take for the current editing session. Audio imports and microphone takes are limited to three minutes each. Playback uses the selected bar range and does not time-stretch recorded audio.
 
 The global transport keeps all modules in 4/4 time. **Arp** plays held notes in eighths by default. Add a Clock to tap a tempo, then drag its blue socket to a drum machine, tab editor or synth. **Rate** sets live drum patterns, tabs or arpeggios to half, normal or double speed. A clock can drive several modules. Changing the rate leaves recorded events in place. The project BPM still controls the recorder and external MIDI clock.
 
-Use **Send MIDI clock** in the Clock menu to sync an external device to Patchpad. You can play a synth with a MIDI controller without setting up a clock.
+Use **Send MIDI clock** in the Clock menu to sync an external device to Patchpad. The device follows that clock’s group and the global transport. Unrelated groups can play without starting the device. You can play a synth with a MIDI controller without setting up a clock.
 
 Drag a module by its header. Drag the background to pan, scroll to zoom, and use the fit button to bring everything back into view. Use the pencil to draw directly on the board. On a small screen the default stack scrolls vertically. Switch to **Free canvas** to reposition modules, draw and zoom.
 
 Drag the gold socket on a note to a module to attach it. The note follows when you move that module. Reposition the note independently by dragging its own header. Click the dotted cable or choose **Detach** from the note menu to separate them. On a touch screen, tap a gold or blue output, scroll to an outlined module, and tap it to connect.
+
+## Extend a drum loop
+
+1. Program the repeating 16-step beat. Choose **Make 4 bars** in the Drum Machine header. Each of the four bars starts with that beat.
+2. Select a numbered bar to edit its pads. Try adding a fill to bar 4. The dice and **Clear bar** affect just the selected bar. Kit and swing apply to the whole pattern.
+3. Choose **+4 bars** to append a copy of the last four bars. For example, a fill on bar 4 also appears on bar 8. Edit either fill independently. Use the arrows to page through groups of four, up to 32 bars.
+4. Press **Play** to follow the current bar. Selecting a bar or painting a pad keeps the grid on that bar while playback continues. Click the small play arrow next to the step numbers to follow again.
+
+The recorder length grows to fit the pattern and keeps any longer arrangement. A shorter drum pattern repeats. At half speed the 32-bar recorder can play up to 16 drum bars in a pass. Use normal speed to hear all 32. **Remove last 4 bars** and **Keep only bar 1** in the Drum Machine menu shorten the drum pattern while leaving the recorder length alone. **Undo** restores the previous pattern.
+
+If a connected track holds a recorded drum take, extending the pattern switches the track to **Live** and keeps the take. Use **Play recorded drums** or **Play live drum pattern** in the track menu to switch versions. Recording a new drum take replaces the saved take.
+
+## Choose audio inputs and outputs
+
+Click **Audio** (the headphones icon) in the toolbar. You can record through a USB interface and play through the built-in speakers, use the same interface for both, or choose **System default** independently for either side.
+
+1. Connect the interface and check that it appears in your computer’s sound settings. Click **Allow access** if device names are hidden. This briefly opens an input for the browser’s [device list](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/enumerateDevices) and then releases it. Use **Refresh devices** after connecting new equipment if needed.
+2. Under **Input**, select the built-in microphone or an interface such as a Focusrite Scarlett. Choose the channel that matches the socket you plugged into. **Input 1** and **Input 2** each record one centered mono track. **Mono mix** combines the first two channels when available. **Inputs 1 + 2 (stereo)** saves the first channel on the left and the second on the right. Some browsers or interfaces supply only one channel.
+3. Click **Test input** and play a few notes. The meter shows the signal without saving it or feeding it back to your speakers. Click **Stop test** or close the panel to release the input. Use the interface’s direct monitoring feature if you want to hear yourself during recording.
+4. Under **Output**, select the interface, headphones or speakers. In Firefox, **Choose output…** opens the browser’s [speaker picker](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/selectAudioOutput). Click **Test output** to hear a short chime. If the browser lacks output switching, change the output in your computer or phone’s sound settings.
+5. Click **Done**, then click a recorder track’s name and choose the input. If you opened **Audio devices…** from a track, **Use on track** connects and arms it directly. Press **Record**. All armed audio input tracks share that input and channel setting.
+
+Device choices take effect immediately and stay in this browser across projects when local storage is available. Device names and IDs stay out of project files and shared links. Recorded audio stays with the project. If a saved input is missing, reconnect it or choose another before recording. If the output disappears, Patchpad tries the system output and displays a notice.
 
 ## Play a synth with a MIDI controller
 
@@ -99,6 +142,7 @@ Run one long-lived Node process with persistent disk storage. Static-only hostin
 | `PATCHPAD_PATH` | empty | Optional website path such as `/music` or `/tools/studio`. |
 | `PATCHPAD_DB` | `data/patchpad.sqlite` beside the server | Absolute path to the SQLite database on persistent storage. |
 | `PATCHPAD_PASSWORD` | empty | Optional shared password for the whole app. Any username is accepted. |
+| `PATCHPAD_LIBRARY_PASSWORD` | empty | Separate password for the full project list. With this set, local and hosted browsers both need it to unlock the list. |
 
 For example, set a password in your hosting service's secret settings, create a writable persistent directory, then start the app with
 

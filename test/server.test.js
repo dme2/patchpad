@@ -4,11 +4,13 @@ import { once } from 'node:events'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { createApp } from '../server.js'
+import { newProject, resizeDrumLoop } from '../shared/model.ts'
 import { encodeWave } from '../src/audio/codec.ts'
 
 async function site(options = {}) {
-  const app = await createApp({ file: ':memory:', password: '', ...options })
+  const app = await createApp({ file: ':memory:', password: '', libraryPassword: '', ...options })
   app.listen(0, '127.0.0.1')
   await once(app, 'listening')
   const url = 'http://127.0.0.1:' + app.address().port
@@ -36,7 +38,9 @@ async function site(options = {}) {
       headers: { 'content-type': 'audio/wav' },
       body: data,
     })
-  return { response, send, create, read, close, wav }
+  const list = (ids = [], headers = {}, password) =>
+    send('/list', { ids, password }, 'POST', { origin: url, ...headers })
+  return { response, send, create, read, close, wav, list }
 }
 const fixture = () => encodeWave([Float32Array.from([0, 0.5, -0.5, 0])], 44100)
 
@@ -46,6 +50,12 @@ test('project, URL, wiring, and binary audio survive a complete restart', async 
   t.after(() => rm(dir, { recursive: true, force: true }))
   const first = await site({ file })
   const doc = await first.create()
+  const [original] = (await (await first.list()).json()).projects
+  assert.equal(original.created, original.modified)
+  assert.ok(Number.isSafeInteger(original.created))
+  const drums = doc.project.modules[1]
+  for (let i = 0; i < 3; i++) doc.project = resizeDrumLoop(doc.project, drums.id, 1)
+  doc.project.modules[1].pattern[3][191] = true
   const bytes = fixture()
   const response = await first.wav(doc.id, bytes)
   assert.equal(response.status, 201)
@@ -66,6 +76,10 @@ test('project, URL, wiring, and binary audio survive a complete restart', async 
   const second = await site({ file })
   t.after(second.close)
   const loaded = await second.read(doc.id)
+  const [summary] = (await (await second.list()).json()).projects
+  assert.equal(summary.title, 'On disk')
+  assert.equal(summary.created, original.created)
+  assert.ok(summary.modified > summary.created)
   assert.equal(loaded.revision, 2)
   assert.deepEqual(loaded.project, doc.project)
   const restored = await second.response('/api/projects/' + doc.id + '/audio/' + asset)
@@ -107,7 +121,105 @@ test('clips are project-scoped and duplication copies only referenced audio', as
   assert.equal((await s.response('/api/projects/' + duplicate.id + '/audio/' + unused)).status, 404)
   assert.notEqual(a.id, b.id)
   assert.notEqual(a.id, duplicate.id)
+  const { projects } = await (await s.list()).json()
+  assert.deepEqual(new Set(projects.map((p) => p.id)), new Set([a.id, b.id, duplicate.id]))
+  assert.equal(JSON.stringify(projects).includes(asset), false)
   assert.equal((await s.response('/api/projects')).status, 404)
+})
+
+test('the library lists every committed project including repeated titles and omits private content', async (t) => {
+  const s = await site()
+  t.after(s.close)
+  const empty = await s.list()
+  assert.equal(empty.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await empty.json(), { scope: 'all', canUnlock: false, projects: [] })
+  const ids = []
+  for (let i = 0; i < 20; i++) ids.push((await s.create({ blank: true })).id)
+  const doc = await s.create()
+  doc.project.title = 'New name'
+  doc.project.modules[3].text = 'Private text'
+  assert.equal((await s.send('/' + doc.id, doc, 'PUT')).status, 200)
+  assert.equal((await s.send('', { project: { invalid: true } })).status, 422)
+  const { projects } = await (await s.list()).json()
+  assert.equal(projects.length, 21)
+  assert.deepEqual(
+    projects.map((p) => p.id),
+    [doc.id, ...ids.reverse()],
+  )
+  assert.deepEqual(projects[0], {
+    id: doc.id,
+    title: 'New name',
+    created: projects[0].created,
+    modified: projects[0].modified,
+    kinds: ['synth', 'drums', 'recorder', 'note'],
+    tempo: 108,
+  })
+  assert.deepEqual(projects[1].kinds, [])
+  assert.ok(!JSON.stringify(projects).includes('Private text'))
+})
+
+test('older boards migrate without guessing creation dates or changing the saved document', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'patchpad-legacy-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const file = join(dir, 'boards.sqlite')
+  const original = new DatabaseSync(file)
+  original.exec(
+    'CREATE TABLE projects(id TEXT PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 1, project TEXT NOT NULL, modified INTEGER NOT NULL)',
+  )
+  const project = newProject()
+  const put = original.prepare('INSERT INTO projects VALUES (?,?,?,?)')
+  const id = crypto.randomUUID()
+  put.run(id, 7, JSON.stringify(project), 8888)
+  put.run(crypto.randomUUID(), 1, JSON.stringify(project), 7777)
+  original.close()
+  const s = await site({ file })
+  t.after(s.close)
+  const { projects } = await (await s.list()).json()
+  assert.deepEqual(
+    projects.map((p) => [p.modified, p.created]),
+    [
+      [8888, null],
+      [7777, 7777],
+    ],
+  )
+  assert.deepEqual(await s.read(id), { id, project, revision: 7 })
+})
+
+test('hosted requests see only known links unless the library password is supplied', async (t) => {
+  const s = await site()
+  t.after(s.close)
+  const a = await s.create()
+  await s.create()
+  for (const headers of [
+    { origin: 'https://example.com' },
+    { 'x-forwarded-for': '203.0.113.2' },
+    { forwarded: 'for=example.com' },
+  ]) {
+    const { scope, canUnlock, projects } = await (
+      await s.list([a.id, a.id, crypto.randomUUID()], headers)
+    ).json()
+    assert.equal(scope, 'device')
+    assert.equal(canUnlock, false)
+    assert.deepEqual(
+      projects.map((p) => p.id),
+      [a.id],
+    )
+  }
+  assert.equal((await s.list([], { 'sec-fetch-site': 'cross-site' })).status, 403)
+  assert.equal((await s.list(['invalid'])).status, 400)
+  assert.equal((await s.response('/api/projects/list')).status, 404)
+  const locked = await site({ libraryPassword: 'for the owner' })
+  t.after(locked.close)
+  const doc = await locked.create()
+  assert.deepEqual(await (await locked.list()).json(), { scope: 'device', canUnlock: true, projects: [] })
+  assert.equal((await locked.list([], {}, 'wrong')).status, 403)
+  const unlocked = await (await locked.list([], { origin: 'https://example.com' }, 'for the owner')).json()
+  assert.equal(unlocked.scope, 'all')
+  assert.deepEqual(
+    unlocked.projects.map((p) => p.id),
+    [doc.id],
+  )
+  assert.equal((await (await locked.list()).json()).projects.length, 0)
 })
 
 test('invalid input, broken cables, and out-of-range settings cannot corrupt a saved project', async (t) => {
@@ -152,4 +264,9 @@ test('optional password restricts both project reads and writes', async (t) => {
   assert.equal(project.modules.length, 0)
   assert.equal((await s.response('/api/projects/' + id)).status, 401)
   assert.equal((await s.response('/api/projects/' + id, { headers })).status, 200)
+  assert.equal((await s.list([id])).status, 401)
+  assert.deepEqual(
+    (await (await s.list([], headers)).json()).projects.map((p) => p.id),
+    [id],
+  )
 })

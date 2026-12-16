@@ -80,6 +80,7 @@ export class Take {
         changed = true
         return {
           ...current,
+          liveDrums: undefined,
           clip: {
             kind: 'drums',
             kit: input.kit,

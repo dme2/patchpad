@@ -12,9 +12,12 @@ import {
   type Synth,
   type Tab,
 } from '../../shared/model.ts'
+import { playbackGroups, playbackProject } from '../../shared/wiring.ts'
+import { Transport, beatsPerBar, lookahead } from './transport.ts'
 import { TAB_PATCH } from '../../shared/tab.ts'
-import type { Session } from '../session.ts'
+import { storagePrefix, type Session } from '../session.ts'
 import { Microphone, storeAudio } from './capture.ts'
+import { AudioDevices, type AudioPort } from './devices.ts'
 import { MidiClock } from './midiClock'
 import { MidiInputs, type MidiDevice } from './midiInput.ts'
 import { Take } from './take.ts'
@@ -31,9 +34,16 @@ import {
   type Release,
 } from './sound.ts'
 
-type State = 'stopped' | 'loading' | 'playing' | 'paused' | 'recording' | 'saving'
+type State = 'stopped' | 'loading' | 'playing' | 'paused' | 'counting' | 'recording' | 'saving'
+const countInKey = storagePrefix + 'count-in'
 type Key = { id: string; key: number; velocity: number; off?: Release }
-type Flash = { id: string; key: number; start: number; end: number }
+type LocalPlayback = {
+  anchor: string
+  members: Set<string>
+  project: Project
+  player?: Transport
+  startBeat: number
+}
 
 function audioAssignments(p: Project) {
   const clips: string[] = []
@@ -49,44 +59,63 @@ function audioAssignments(p: Project) {
 export class Engine {
   session: Session
   state: State = 'stopped'
-  beat = 0
-  time = 0
+  countIn = false
+  countBeat = 0
+  private board = new Transport()
+  private groups: ReturnType<typeof playbackGroups>
+  private locals = new Map<string, LocalPlayback>()
+  private cues = new Map<string, number>()
+  get beat() {
+    return this.board.beat
+  }
+  get time() {
+    return this.board.time
+  }
+  private get zero() {
+    return this.board.zero
+  }
   take?: Take
   mic?: Microphone
   notice: (text: string) => void = () => {}
   private ctx?: AudioContext
   private master?: AudioNode
-  private bus?: GainNode
-  private mixer = new Map<string, GainNode>()
   private buffers = new Map<string, AudioBuffer>()
   private timer?: number
-  private zero = 0
-  private through = 0
-  private pass = 0
-  private initial = true
-  private tempo = 0
-  private bars = 0
   private listeners = new Set<() => void>()
   private sequence = 0
   private generation = 0
   private held = new Map<string, Key>()
-  private flashing: Flash[] = []
   private arpThrough = 0
   private arpOrigin = 0
   readonly midi: MidiInputs
+  readonly devices = new AudioDevices(storagePrefix + 'audio-devices')
   clock?: MidiClock
   importing = false
   exporting = false
 
   constructor(session: Session) {
     this.session = session
+    this.groups = playbackGroups(session.project)
+    try {
+      this.countIn = localStorage.getItem(countInKey) === 'true'
+    } catch {
+      // Recording still works when browser storage is unavailable.
+    }
     this.midi = new MidiInputs(this.keyDown, this.keyUp)
     window.addEventListener('blur', () => this.releaseKeys())
     window.addEventListener('pagehide', () => {
       void this.stop()
     })
     let audioLayout = audioAssignments(session.project)
+    let previous = session.project
     session.subscribe(() => {
+      if (previous === session.project) return
+      if (previous.modules !== session.project.modules) this.groups = playbackGroups(session.project)
+      previous = session.project
+      for (const [id, beat] of this.cues) {
+        if (!this.groups.has(id)) this.cues.delete(id)
+        else if (beat >= previous.bars * beatsPerBar) this.cues.set(id, 0)
+      }
       // Buffer sources play for a whole pass. Clearing or undoing an audio
       // clip needs to retire those sources and schedule from the current beat.
       const nextLayout = audioAssignments(session.project)
@@ -96,9 +125,10 @@ export class Engine {
         this.pause()
         void this.start(false)
       }
+      if (this.locals.size) this.reconcileGroups()
       if (!this.active) {
-        this.beat = Math.min(this.beat, this.p.bars * 4)
-        this.time = this.beat * secondsPerBeat(this.p)
+        this.board.beat = Math.min(this.beat, this.p.bars * 4)
+        this.board.time = this.beat * secondsPerBeat(this.p)
       }
       if (this.clock && !session.project.modules.some((m) => m.id === this.clock?.module))
         this.disconnectClock()
@@ -120,7 +150,13 @@ export class Engine {
     release(ctx.currentTime + 0.22)
   }
   get active() {
-    return this.state === 'playing' || this.state === 'recording'
+    return this.state === 'playing' || this.recordActive
+  }
+  get recordActive() {
+    return this.counting || this.recording
+  }
+  get counting() {
+    return this.state === 'counting'
   }
   get recording() {
     return this.state === 'recording'
@@ -129,7 +165,17 @@ export class Engine {
     return this.state === 'saving' || this.state === 'loading' || this.importing
   }
   get locked() {
-    return this.busy || this.recording
+    return this.busy || this.recordActive
+  }
+  toggleCountIn = () => {
+    if (this.locked) return
+    this.countIn = !this.countIn
+    try {
+      localStorage.setItem(countInKey, String(this.countIn))
+    } catch {
+      // Keep the preference for this page even when storage is blocked.
+    }
+    this.update()
   }
   subscribe = (fn: () => void) => {
     this.listeners.add(fn)
@@ -146,13 +192,41 @@ export class Engine {
     if (!this.ctx) {
       this.ctx = new AudioContext({ latencyHint: 'interactive' })
       this.master = output(this.ctx)
+      this.devices.attach(this.ctx, this.master, this.notice)
     }
     if (this.ctx.state !== 'running') void this.ctx.resume()
     return this.ctx
   }
+  selectOutput(port: AudioPort) {
+    this.getContext()
+    return this.devices.setOutput(port)
+  }
+  openAudioInput() {
+    const { input, mode } = this.devices.snapshot()
+    return Microphone.connect(this.getContext(), input, mode)
+  }
+  async testOutput() {
+    const ctx = this.getContext()
+    await ctx.resume()
+    await this.devices.ready()
+    // A quiet two-note check through the same master bus as the instruments.
+    for (const [i, frequency] of [440, 660].entries()) {
+      const at = ctx.currentTime + 0.015 + i * 0.19
+      const osc = ctx.createOscillator()
+      osc.frequency.value = frequency
+      const amp = ctx.createGain()
+      amp.gain.setValueAtTime(0, at)
+      amp.gain.linearRampToValueAtTime(0.075, at + 0.012)
+      amp.gain.exponentialRampToValueAtTime(0.0001, at + 0.31)
+      osc.connect(amp).connect(this.master!)
+      osc.start(at)
+      osc.stop(at + 0.32)
+    }
+  }
   private async prepare(p: Project, ctx: AudioContext) {
     const required = allAudio(p)
-    for (const key of this.buffers.keys()) if (!required.has(key)) this.buffers.delete(key)
+    const inUse = p === this.p ? required : allAudio(this.p)
+    for (const key of this.buffers.keys()) if (!inUse.has(key)) this.buffers.delete(key)
     await Promise.all(
       [...required].map(async (key) => {
         if (this.buffers.has(key)) return
@@ -164,54 +238,59 @@ export class Engine {
   private beginTimer() {
     if (this.timer === undefined) this.timer = window.setInterval(this.tick, 25)
   }
-  private makeBus() {
-    const ctx = this.ctx!
-    if (this.bus) {
-      this.bus.gain.setTargetAtTime(0, ctx.currentTime, 0.005)
-      const old = this.bus
-      setTimeout(() => old.disconnect(), 60)
+  private async ready(cancelled: () => boolean) {
+    const ctx = this.getContext()
+    await ctx.resume()
+    await this.devices.ready()
+    if (cancelled()) return
+    // Some output devices resolve resume() before the first audio block. A
+    // take cannot be timed until we observe a running sample clock.
+    const first = ctx.currentTime
+    const deadline = performance.now() + 4000
+    while (ctx.currentTime === first) {
+      if (cancelled()) return
+      if (performance.now() > deadline)
+        throw new Error('Audio did not start. Check your output device and try again.')
+      await new Promise((resolve) => window.setTimeout(resolve, 10))
     }
-    this.mixer.clear()
-    this.bus = ctx.createGain()
-    this.bus.connect(this.master!)
+    return ctx
   }
-  private trackBus = (id: string, volume: number) => {
-    let node = this.mixer.get(id)
-    if (!node) {
-      node = this.ctx!.createGain()
-      node.gain.value = volume
-      node.connect(this.bus!)
-      this.mixer.set(id, node)
-    }
-    if (node.gain.value !== volume) node.gain.setTargetAtTime(volume, this.ctx!.currentTime, 0.006)
-    return node
-  }
-  private setStart(startBeat: number, lead = 0.035) {
-    this.makeBus()
-    this.tempo = this.p.tempo
-    this.bars = this.p.bars
-    this.beat = startBeat >= this.bars * 4 ? 0 : startBeat
-    this.time = this.beat * secondsPerBeat(this.p)
-    this.through = this.time
-    this.pass = 0
-    this.initial = true
-    this.zero = this.ctx!.currentTime + lead - this.time
-    if (!this.draft) this.clock?.start(this.tempo, this.zero, this.beat, this.ctx!.currentTime)
+  private setStart(startBeat: number, lead = 0.035, countIn = false) {
+    this.board.start(this.p, this.master!, startBeat, lead, countIn)
     this.arpOrigin = this.zero
     this.arpThrough = this.zero + this.time
-    this.flashing = []
+  }
+  private beginTake() {
+    this.state = 'recording'
+    this.countBeat = 0
+    this.take = new Take(this.p)
+    for (const [token, k] of this.held) if (k.off) this.take.noteOn(token, k.id, k.key, k.velocity, 0)
+  }
+  // A key event can cross the downbeat between two scheduler ticks. Check
+  // before changing the held keys so only notes spanning beat one carry over.
+  private advanceCount(now: number) {
+    if (!this.counting) return
+    if (now < this.zero) {
+      const beatsLeft = Math.ceil(((this.zero - now) * this.board.tempo) / 60)
+      this.countBeat = Math.max(0, beatsPerBar - beatsLeft + 1)
+      return
+    }
+    this.beginTake()
+    // Catch the first held arp step even if an input event beats the timer or
+    // a delayed tick would normally skip it. Never replay a suspended tab.
+    if (now - this.zero < lookahead) this.playArp(this.zero, this.zero + 0.001)
   }
   toggle = () => {
-    if (this.recording) void this.stop()
+    if (this.recordActive) void this.stop()
     else if (this.active) this.pause()
     else void this.start(false)
   }
   record = () => {
-    if (this.recording) void this.stop()
+    if (this.recordActive) void this.stop()
     else void this.start(true)
   }
   async start(recording: boolean) {
-    if (this.busy || this.recording) return
+    if (this.locked) return
     const armed = this.p.modules.flatMap((m) =>
       m.kind === 'recorder' ? m.tracks.filter((t) => t.armed && t.source) : [],
     )
@@ -220,45 +299,40 @@ export class Engine {
       return
     }
     if (this.active) this.pause()
+    this.stopLocals()
+    this.cues.clear()
     const generation = ++this.generation
     this.state = 'loading'
     this.update()
     try {
-      const ctx = this.getContext()
-      await ctx.resume()
-      // Some output devices resolve resume() before the first audio block. A
-      // take cannot be timed until we observe a running sample clock.
-      const first = ctx.currentTime
-      const deadline = performance.now() + 4000
-      while (ctx.currentTime === first) {
-        if (generation !== this.generation) return
-        if (performance.now() > deadline)
-          throw new Error('Audio did not start. Check your output device and try again.')
-        await new Promise((resolve) => window.setTimeout(resolve, 10))
-      }
+      const ctx = await this.ready(() => generation !== this.generation)
+      if (!ctx || generation !== this.generation) return
       await this.prepare(this.p, ctx)
       if (generation !== this.generation) return
       if (recording && armed.some((t) => t.source === 'mic')) {
-        const mic = await Microphone.connect(ctx)
+        const mic = await this.openAudioInput()
         if (generation !== this.generation) {
           mic.stop(0)
           return
         }
         this.mic = mic
+        mic.onError = () => {
+          if (this.mic === mic) void this.stop()
+        }
       }
-      this.setStart(recording ? 0 : this.beat, this.mic ? 0.12 : 0.035)
-      this.state = recording ? 'recording' : 'playing'
+      const countIn = recording && this.countIn
+      this.setStart(recording ? 0 : this.beat, this.mic ? 0.12 : 0.035, countIn)
       if (recording) {
-        this.take = new Take(this.p)
         this.mic?.start(this.zero, projectSeconds(this.p))
-        for (const [token, k] of this.held) if (k.off) this.take.noteOn(token, k.id, k.key, k.velocity, 0)
-      }
+        if (countIn) this.state = 'counting'
+        else this.beginTake()
+      } else this.state = 'playing'
       this.beginTimer()
       this.tick()
     } catch (e) {
       if (generation !== this.generation) return
       this.mic?.stop(0)
-      this.clock?.stop()
+      this.board.stop()
       this.take = undefined
       this.mic = undefined
       this.state = 'stopped'
@@ -273,44 +347,63 @@ export class Engine {
     }
   }
   private pause() {
-    if (this.recording) return
-    if (this.ctx) this.makeBus()
-    this.flashing = []
-    this.clock?.stop()
+    if (this.locked) return
+    this.board.stop()
     this.state = 'paused'
     this.update()
   }
-  seek = (beat: number) => {
+  seek = (beat: number, id?: string) => {
     if (this.locked) return
-    const next = clamp(beat, 0, this.p.bars * 4 - 0.001)
-    if (this.active) this.setStart(next)
-    else {
-      this.beat = next
-      this.time = next * secondsPerBeat(this.p)
+    const next = clamp(beat, 0, this.p.bars * beatsPerBar - 0.001)
+    const local = id ? this.localFor(id) : undefined
+    if (!id) this.cues.clear()
+    if (!local) {
+      if (this.active) this.setStart(next)
+      else {
+        // Remember each recorder's cue independently. The last ruler click
+        // also sets the start position of the top transport.
+        if (id && this.state === 'stopped') {
+          for (const member of this.groups.get(id) ?? []) this.cues.delete(member)
+          this.cues.set(id, next)
+        }
+        this.board.beat = next
+        this.board.time = next * secondsPerBeat(this.p)
+      }
+    }
+    for (const group of this.locals.values()) {
+      if (id && group !== local) continue
+      group.startBeat = next % (group.project.bars * beatsPerBar)
+      group.player?.start(group.project, this.master!, group.startBeat)
     }
     this.update()
   }
   stop = async () => {
     if (this.state === 'saving') return
     this.generation++
-    this.clock?.stop()
+    this.stopLocals()
+    this.cues.clear()
+    this.board.stop()
+    const now = this.ctx?.currentTime || 0
+    this.advanceCount(now)
     const take = this.take
-    const until = clamp((this.ctx?.currentTime || 0) - this.zero, 0, projectSeconds(this.p))
+    const until = clamp(now - this.zero, 0, projectSeconds(this.p))
     const audio = this.mic?.stop(until)
-    if (this.mic && !audio) this.notice('No microphone signal was captured. The previous take is unchanged.')
+    if (this.mic?.error)
+      this.notice(this.mic.error + (audio ? ' Recording stopped.' : ' The previous take is unchanged.'))
+    else if (this.mic && !audio && !this.counting)
+      this.notice('No microphone signal was captured. The previous take is unchanged.')
     this.mic = undefined
     this.take = undefined
-    this.releaseKeys()
-    if (this.ctx) this.makeBus()
-    this.flashing = []
-    this.beat = this.time = 0
     this.state = audio ? 'saving' : 'stopped'
+    this.releaseKeys()
+    this.countBeat = this.board.beat = this.board.time = 0
     this.update()
     if (!take) return
     let clip: AudioClip | undefined
     if (audio) {
       try {
-        const stored = await storeAudio(this.session, audio, 'Mic take', true)
+        const title = this.devices.snapshot().input.id ? 'Audio take' : 'Mic take'
+        const stored = await storeAudio(this.session, audio, title, true)
         clip = stored.clip
         this.buffers.set(clip.asset, stored.buffer)
       } catch (e) {
@@ -321,53 +414,143 @@ export class Engine {
     this.state = 'stopped'
     this.update()
   }
+  private localFor(id: string) {
+    for (const group of this.locals.values()) if (group.members.has(id)) return group
+  }
+  groupFor(id: string): ReadonlySet<string> | undefined {
+    return this.groups.get(id)
+  }
+  moduleState(id: string) {
+    if (this.active && !this.counting) return 'playing'
+    const group = this.localFor(id)
+    return !group ? 'stopped' : group.player ? 'playing' : 'loading'
+  }
+  beatFor(id: string) {
+    const local = this.localFor(id)
+    if (local) return local.player?.beat ?? local.startBeat
+    if (this.state !== 'stopped') return this.beat
+    for (const member of this.groups.get(id) ?? []) {
+      const cue = this.cues.get(member)
+      if (cue !== undefined) return cue
+    }
+    return 0
+  }
+  private dropLocal(group: LocalPlayback) {
+    group.player?.stop()
+    this.locals.delete(group.anchor)
+  }
+  private stopLocals() {
+    for (const group of this.locals.values()) this.dropLocal(group)
+  }
+  private runLocal(group: LocalPlayback, lead = 0.035) {
+    group.player = new Transport()
+    group.player.start(group.project, this.master!, group.startBeat, lead)
+    this.beginTimer()
+  }
+  private async loadLocal(group: LocalPlayback) {
+    // A second press, repatch or board transport action can supersede a
+    // pending audio load. Never bring a cancelled group back to life.
+    const cancelled = () => this.locals.get(group.anchor) !== group
+    try {
+      const ctx = await this.ready(cancelled)
+      if (!ctx || cancelled()) return
+      await this.prepare(group.project, ctx)
+      if (cancelled()) return
+      this.runLocal(group)
+      this.tick()
+    } catch (e) {
+      if (cancelled()) return
+      this.dropLocal(group)
+      this.notice(e instanceof Error ? e.message : 'Could not start audio.')
+      this.update()
+    }
+  }
+  private addLocal(anchor: string, members: Set<string>, beat: number, resume = false) {
+    const project = playbackProject(this.p, members)
+    const startBeat = beat % (project.bars * beatsPerBar)
+    const group: LocalPlayback = { anchor, members, project, startBeat }
+    this.locals.set(anchor, group)
+    if (resume && [...allAudio(project)].every((key) => this.buffers.has(key))) this.runLocal(group, 0)
+    else void this.loadLocal(group)
+  }
+  private reconcileGroups() {
+    const claimed = new Set<Set<string>>()
+    // The component that started playback keeps it when a cable is pulled.
+    // When two running groups join, keep only the first group's timeline.
+    for (const local of this.locals.values()) {
+      const members = this.groups.get(local.anchor)
+      if (!members || claimed.has(members)) this.dropLocal(local)
+      else claimed.add(members)
+    }
+    for (const local of this.locals.values()) {
+      const members = this.groups.get(local.anchor)!
+      const next = playbackProject(this.p, members)
+      if (
+        members.size !== local.members.size ||
+        [...members].some((id) => !local.members.has(id)) ||
+        audioAssignments(next) !== audioAssignments(local.project)
+      ) {
+        const beat = local.player?.currentBeat() ?? local.startBeat
+        local.player?.stop()
+        // Replacing this entry in place preserves the order of play presses.
+        this.addLocal(local.anchor, members, beat, !!local.player)
+      } else local.project = next
+    }
+    this.update()
+  }
+  toggleModule = (id: string) => {
+    if (this.locked) return
+    const local = this.localFor(id)
+    if (local) this.dropLocal(local)
+    else {
+      const members = this.groups.get(id)
+      if (!members) return
+      if (this.active) {
+        // Stopping a component during board playback leaves the other
+        // cable groups running at the current beat.
+        const beat = this.board.currentBeat()
+        this.board.stop()
+        this.state = 'stopped'
+        const remaining = new Set(this.groups.values())
+        remaining.delete(members)
+        for (const m of this.p.modules) {
+          if (m.kind === 'note' || m.kind === 'synth') continue
+          const group = this.groups.get(m.id)!
+          if (remaining.delete(group)) this.addLocal(m.id, group, beat, true)
+        }
+        this.board.beat = this.board.time = 0
+        this.tick()
+        return
+      }
+      const start = this.beatFor(id)
+      for (const member of members) this.cues.delete(member)
+      if (this.state === 'stopped' && !this.cues.size) this.board.beat = this.board.time = 0
+      this.addLocal(id, members, start)
+    }
+    this.update()
+  }
   private tick = () => {
-    const ctx = this.ctx!
-    const p = this.p
-    const now = ctx.currentTime
-    const span = projectSeconds(p)
-    const ahead = 0.11
+    const now = this.ctx!.currentTime
+    this.advanceCount(now)
     if (this.active) {
-      if (this.tempo !== p.tempo || this.bars !== p.bars) this.setStart(this.beat)
-      const elapsed = Math.max(0, now - this.zero)
-      const loop = p.loop && !this.recording
-      if (elapsed >= span && !loop) {
+      const clock = this.draft ? undefined : this.clock
+      if (!this.board.tick(this.p, now, this.buffers, clock, this.recordActive, this.counting)) {
         void this.stop()
         return
       }
-      this.time = elapsed % span
-      this.beat = this.time / secondsPerBeat(p)
-      const horizon = elapsed + ahead
-      this.clock?.schedule(now, this.zero + (loop ? horizon : Math.min(span, horizon)))
-      // A tab that was suspended must resume at the current beat, never play a backlog.
-      if (elapsed - (this.pass * span + this.through) > 0.3) {
-        this.pass = Math.floor(elapsed / span)
-        this.through = this.time
-        this.initial = true
-        this.makeBus()
-      }
-      for (;;) {
-        const start = this.pass * span
-        const end = Math.min(span, horizon - start)
-        if (end > this.through) {
-          schedule(p, this.bus!, this.buffers, this.zero + start, this.through, end, {
-            start: this.initial,
-            recording: this.recording,
-            mixer: this.trackBus,
-            onKey: (id, key, time, duration) =>
-              this.flashing.push({ id, key, start: time, end: time + duration }),
-          })
-          this.through = end
-          this.initial = false
-        }
-        if (!loop || end < span) break
-        this.pass++
-        this.through = 0
-      }
     }
-    this.playArp(now, now + ahead)
-    this.flashing = this.flashing.filter((f) => f.end > now)
-    if (!this.active && !this.flashing.length && !this.held.size) {
+    // The first running group owns the shared click. A hardware clock follows
+    // only the group containing its clock module.
+    let click = this.p.click
+    for (const group of this.locals.values()) {
+      if (!group.player) continue
+      const p = group.project
+      const clock = this.clock && group.members.has(this.clock.module) ? this.clock : undefined
+      if (group.player.tick(p.click === click ? p : { ...p, click }, now, this.buffers, clock)) click = false
+      else this.dropLocal(group)
+    }
+    if (!this.counting) this.playArp(now, now + lookahead)
+    if (!this.active && !this.locals.size && !this.held.size) {
       window.clearInterval(this.timer)
       this.timer = undefined
     }
@@ -377,7 +560,7 @@ export class Engine {
   isPressed(id: string, key: number) {
     for (const k of this.held.values()) if (k.id === id && k.key === key) return true
     const now = this.ctx?.currentTime || 0
-    return this.flashing.some((f) => f.id === id && f.key === key && f.start <= now && f.end > now)
+    return (this.localFor(id)?.player ?? this.board).isPressed(id, key, now)
   }
   previewString(tab: Tab, key: number) {
     const ctx = this.getContext()
@@ -385,10 +568,11 @@ export class Engine {
     release(ctx.currentTime + 0.36)
   }
   private monitorLevel(source: Synth | Tab) {
-    const solo = hasSolo(this.p)
+    const project = this.localFor(source.id)?.project ?? this.p
+    const solo = hasSolo(project)
     let sum = 0,
       linked = false
-    for (const m of this.p.modules)
+    for (const m of project.modules)
       if (m.kind === 'recorder') {
         for (const t of m.tracks)
           if (t.source === source.id) {
@@ -403,8 +587,10 @@ export class Engine {
     if (source?.kind !== 'synth' || this.held.has(token)) return
     const ctx = this.getContext()
     const now = ctx.currentTime
+    this.advanceCount(now)
     const note: Key = { id, key, velocity }
-    const startArp = source.arp && !this.active && ![...this.held.values()].some((k) => !k.off)
+    const startArp =
+      source.arp && !this.active && !this.localFor(id)?.player && ![...this.held.values()].some((k) => !k.off)
     if (!source.arp) {
       note.off = playVoice(this.master!, source.patch, key, velocity, this.monitorLevel(source), now)
       this.take?.noteOn(token, id, key, velocity, (now - this.zero) / secondsPerBeat(this.p))
@@ -423,6 +609,7 @@ export class Engine {
     const k = this.held.get(token)
     if (!k) return
     const now = this.ctx!.currentTime
+    this.advanceCount(now)
     k.off?.(now)
     this.take?.noteOff(token, (now - this.zero) / secondsPerBeat(this.p))
     this.held.delete(token)
@@ -445,9 +632,10 @@ export class Engine {
       if (source?.kind !== 'synth') continue
       const interval = beat / (2 * clockRate(this.p, source))
       const notes = keys.filter((k) => k.id === id)
-      const first = Math.max(0, Math.ceil((since - this.arpOrigin) / interval - 0.00001))
-      for (let step = first; this.arpOrigin + step * interval < end; step++) {
-        const time = this.arpOrigin + step * interval
+      const origin = this.active ? this.zero : (this.localFor(id)?.player?.zero ?? this.arpOrigin)
+      const first = Math.max(0, Math.ceil((since - origin) / interval - 0.00001))
+      for (let step = first; origin + step * interval < end; step++) {
+        const time = origin + step * interval
         if (this.recording && time >= this.zero + projectSeconds(this.p)) continue
         const n = notes[step % notes.length]
         const release = playVoice(
@@ -485,8 +673,6 @@ export class Engine {
         this.disconnectClock()
         this.notice('MIDI clock output disconnected')
       })
-      if (this.active && !this.draft)
-        this.clock.start(this.p.tempo, this.zero, this.beat, this.ctx!.currentTime)
       if (this.clock) this.notice('MIDI clock connected to ' + (port.name || 'output'))
       this.update()
     } catch {

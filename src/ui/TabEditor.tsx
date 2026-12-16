@@ -196,8 +196,11 @@ export function TabCard({ m }: { m: Tab }) {
   const returnFocus = useRef(false)
   const dialogOpen = useRef(false)
   const playStep = useSyncExternalStore(engine.subscribe, () =>
-    engine.active ? Math.floor(engine.beat * 4 * rate) % (TAB_STEPS * m.measures.length) : -1,
+    engine.moduleState(m.id) === 'playing'
+      ? Math.floor(engine.beatFor(m.id) * 4 * rate) % (TAB_STEPS * m.measures.length)
+      : -1,
   )
+  const active = playStep >= 0
   const playingBar = Math.floor(playStep / TAB_STEPS)
   const bar = playingBar >= 0 && !pin ? playingBar : Math.min(cursor.bar, m.measures.length - 1)
   const playing = bar === playingBar ? playStep % TAB_STEPS : -1
@@ -224,8 +227,8 @@ export function TabCard({ m }: { m: Tab }) {
     focusCell()
   }, [cursor])
   useEffect(() => {
-    if (!engine.active) setPin(false)
-  }, [engine.active])
+    if (!active) setPin(false)
+  }, [active])
   const editing = tuning || draft !== undefined
   useEffect(() => {
     prefix.current = undefined
@@ -244,7 +247,7 @@ export function TabCard({ m }: { m: Tab }) {
     prefix.current = undefined
     returnFocus.current = true
     setCursor({ row: r, col: c, bar: b })
-    if (engine.active) setPin(true)
+    if (active) setPin(true)
   }
   function listen(r: number, c: number) {
     const fret = current[r][c]
@@ -304,9 +307,12 @@ export function TabCard({ m }: { m: Tab }) {
     else if (key.toLowerCase() === 'x') input('x')
     else if (key === 'Enter') keys.forEach((_, r) => listen(r, col))
     else if (key === ' ') {
-      if (!e.repeat) engine.toggle()
+      if (!e.repeat) {
+        if (engine.recordActive) void engine.stop()
+        else engine.toggleModule(m.id)
+      }
     } else if (key === 'Escape' && !expanded) {
-      if (engine.active) void engine.stop()
+      if (engine.active || active) void engine.stop()
       else (e.target as HTMLElement).blur()
     } else return
     e.preventDefault()
@@ -681,19 +687,14 @@ export function TabCard({ m }: { m: Tab }) {
           </IconButton>
           <button
             className="primary"
-            disabled={engine.busy}
+            disabled={locked}
             onClick={() => {
-              if (engine.active) void engine.stop()
-              else engine.toggle()
+              engine.toggleModule(m.id)
               focusCell()
             }}
           >
-            {engine.active ? (
-              <Square fill="currentColor" size={12} />
-            ) : (
-              <Play fill="currentColor" size={13} />
-            )}
-            {engine.active ? 'Stop' : 'Play'}
+            {active ? <Square fill="currentColor" size={12} /> : <Play fill="currentColor" size={13} />}
+            {active ? 'Stop' : 'Play'}
           </button>
         </div>
       )}

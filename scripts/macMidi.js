@@ -6,9 +6,9 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 
-// Only a local, explicitly enabled server can expose its own hardware. Keep
-// reverse proxies, other sites and arbitrary Host names out of this path.
-export function isLocalMidiRequest(req) {
+// Only direct loopback requests can use local-only features such as Mac
+// MIDI and the complete project library. Exclude proxies and other hosts.
+export function isLocalRequest(req) {
   const { remoteAddress, localAddress, localPort } = req.socket
   const h = req.headers
   return (

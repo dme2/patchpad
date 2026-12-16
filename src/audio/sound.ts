@@ -3,6 +3,7 @@ import {
   clockRate,
   drumHits,
   findSource,
+  playsPattern,
   type Drums,
   type MidiNote,
   type Patch,
@@ -182,7 +183,7 @@ export function playDrum(bus: AudioNode, kit: Kit, lane: number, volume: number,
   src.start(at)
 }
 
-function metronome(bus: AudioNode, time: number, accent: boolean) {
+export function metronome(bus: AudioNode, time: number, accent: boolean) {
   const osc = bus.context.createOscillator()
   osc.frequency.value = accent ? 1500 : 1030
   const amp = bus.context.createGain()
@@ -210,17 +211,23 @@ export function isAudible(t: Track, solo: boolean) {
 export const hasSolo = (p: Project) =>
   p.modules.some((m) => m.kind === 'recorder' && m.tracks.some((t) => t.solo))
 
-// Live transport schedules small slices repeatedly. Reuse the expanded
-// tablature until the immutable input, project length or clock rate changes.
-const tabCache = new WeakMap<Tab, { bars: number; rate: number; notes: MidiNote[] }>()
-function tabSequence(tab: Tab, project: Project) {
-  const rate = clockRate(project, tab)
-  const cached = tabCache.get(tab)
-  if (cached && cached.bars === project.bars && cached.rate === rate) return cached.notes
-  const notes = tabNotes(tab, project.bars, rate)
-  tabCache.set(tab, { bars: project.bars, rate, notes })
-  return notes
+// Live transport schedules short slices. Expand a long pattern only when
+// the immutable instrument, project length or clock rate changes.
+function cacheSequence<T extends Tab | Drums, Events>(
+  expand: (source: T, bars: number, rate: number) => Events,
+) {
+  const cache = new WeakMap<T, { bars: number; rate: number; events: Events }>()
+  return (source: T, project: Project) => {
+    const rate = clockRate(project, source)
+    const cached = cache.get(source)
+    if (cached && cached.bars === project.bars && cached.rate === rate) return cached.events
+    const events = expand(source, project.bars, rate)
+    cache.set(source, { bars: project.bars, rate, events })
+    return events
+  }
 }
+const tabSequence = cacheSequence(tabNotes)
+const drumSequence = cacheSequence(drumHits)
 
 // Schedule one half-open time range within a single pass. 'zero' is the audio
 // context time at its downbeat, including when playback starts mid-project.
@@ -243,7 +250,7 @@ export function schedule(
   const connected = new Set<string>()
   const inside = (at: number) => at >= from && at < to
   const drums = (bus: AudioNode, config: Drums, level: number) => {
-    for (const h of drumHits(config, p.bars, clockRate(p, config))) {
+    for (const h of drumSequence(config, p)) {
       if (inside(h.at * beat)) playDrum(bus, config.kit, h.lane, level, zero + h.at * beat)
     }
   }
@@ -271,9 +278,10 @@ export function schedule(
         const level = options.mixer ? 1 : track.volume
         const clip = track.clip
         const replacing = options.recording && track.armed && track.source
-        if (source?.kind === 'drums' && (!clip || replacing)) {
+        const live = playsPattern(track, source, !!options.recording)
+        if (source?.kind === 'drums' && live) {
           drums(bus, source, level * source.volume)
-        } else if (source?.kind === 'tab' && (!clip || replacing)) {
+        } else if (source?.kind === 'tab' && live) {
           melody(bus, tabSequence(source, p), TAB_PATCH, level * source.volume)
         } else if (clip?.kind === 'synth' && (!replacing || source?.kind === 'synth')) {
           const voice = source?.kind === 'synth' ? source : undefined

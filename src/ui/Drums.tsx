@@ -1,19 +1,65 @@
-import { useRef } from 'react'
-import { Dice5, Eraser, RotateCcw } from 'lucide-react'
-import { clockRate, defaultPattern, KITS, LANES, type Drums } from '../../shared/model.ts'
-import { Choice, IconButton, Item, Slider, useEngine, useMode, useStudio } from './controls'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  ChevronLeft,
+  ChevronRight,
+  CopyPlus,
+  Dice5,
+  Eraser,
+  Minus,
+  Play,
+  Plus,
+  RotateCcw,
+} from 'lucide-react'
+import {
+  clockRate,
+  defaultPattern,
+  drumBars,
+  DRUM_GROUP,
+  DRUM_STEPS,
+  KITS,
+  LANES,
+  MAX_BARS,
+  resizeDrumLoop,
+  type Drums,
+} from '../../shared/model.ts'
+import { Choice, IconButton, Item, Slider, useMode, useStudio } from './controls'
 import { ModuleShell } from './Module'
 
-function StepNumbers({ m }: { m: Drums }) {
-  const engine = useEngine()
-  const { project } = useStudio()
-  const step = engine.beat * 4 * clockRate(project, m)
-  const whole = Math.floor(step)
-  const current = engine.active ? (whole - (whole % 2 && step - whole < m.swing ? 1 : 0)) % 16 : -1
+function StepNumbers({
+  m,
+  bar,
+  playing,
+  follow,
+}: {
+  m: Drums
+  bar: number
+  playing: number
+  follow?: () => void
+}) {
+  const { project, engine } = useStudio()
+  const bars = drumBars(m)
+  const rate = clockRate(project, m)
+  const current = useSyncExternalStore(engine.subscribe, () => {
+    if (playing !== bar) return -1
+    const step = engine.beatFor(m.id) * 4 * rate
+    const whole = Math.floor(step)
+    return (whole - (whole % 2 && step - whole < m.swing ? 1 : 0)) % DRUM_STEPS
+  })
   return (
     <div className="step-row numbers">
-      <span />
-      {Array.from({ length: 16 }, (_, i) => (
+      {follow && playing >= 0 ? (
+        <button
+          className="drum-position follow"
+          aria-label="Follow drum playback"
+          title="Follow drum playback"
+          onClick={follow}
+        >
+          <Play size={11} fill="currentColor" /> {playing + 1}/{bars}
+        </button>
+      ) : (
+        <span className="drum-position">{bars > 1 && `Bar ${bar + 1}/${bars}`}</span>
+      )}
+      {Array.from({ length: DRUM_STEPS }, (_, i) => (
         <span key={i} className={'step-number' + (current === i ? ' now' : '')}>
           {i + 1}
         </span>
@@ -59,20 +105,64 @@ function instrument(lane: number) {
 }
 
 export function DrumsCard({ m }: { m: Drums }) {
-  const { change, session } = useStudio()
+  const { change, edit, project, session, toast } = useStudio()
   const engine = useMode()
-  const drag = useRef<{ pointer: number; enabled: boolean; visited: Set<string> } | null>(null)
-  const locked = engine.recording
-  const changeStep = (row: number, col: number, value: boolean) => {
+  const drag = useRef<{ pointer: number; enabled: boolean; visited: Set<string>; bar: number } | null>(null)
+  const locked = engine.locked
+  const bars = drumBars(m)
+  const rate = clockRate(project, m)
+  const [selected, setSelected] = useState(0)
+  const [pinned, setPinned] = useState(false)
+  const playing = useSyncExternalStore(engine.subscribe, () =>
+    engine.moduleState(m.id) === 'playing' ? Math.floor((engine.beatFor(m.id) * rate) / 4) % bars : -1,
+  )
+  const active = playing >= 0
+  const bar = playing >= 0 && !pinned ? playing : Math.min(selected, bars - 1)
+  const first = bar - (bar % DRUM_GROUP)
+  const offset = bar * DRUM_STEPS
+  const visible = m.pattern.map((row) => row.slice(offset, offset + DRUM_STEPS))
+  useEffect(() => {
+    if (!active) setPinned(false)
+  }, [active])
+  function select(index: number) {
+    setSelected(index)
+    if (active) setPinned(true)
+  }
+  function extend() {
+    if (locked || bars === MAX_BARS) return
+    edit((p) => resizeDrumLoop(p, m.id, 1))
+    select(bars === 1 ? 0 : bars)
+    if (bars + DRUM_GROUP > MAX_BARS * rate) {
+      toast('Half speed fits 16 drum bars. Set the Clock to 1× to hear the full pattern.')
+    } else if (
+      project.modules.some(
+        (r) =>
+          r.kind === 'recorder' &&
+          r.tracks.some((t) => t.source === m.id && t.clip?.kind === 'drums' && !t.liveDrums),
+      )
+    )
+      toast('Playing the live pattern. Choose Play recorded drums in the track menu to switch back.')
+  }
+  const changeStep = (row: number, col: number, value: boolean, target = bar) => {
     const current = session.project.modules.find((v) => v.id === m.id) as Drums
-    if (current.pattern[row][col] === value) return
-    const pattern = current.pattern.map((r) => r.slice())
-    pattern[row][col] = value
+    const index = target * DRUM_STEPS + col
+    if (locked || index >= current.pattern[row].length || current.pattern[row][index] === value) return
+    select(target)
+    const pattern = current.pattern.slice()
+    pattern[row] = pattern[row].slice()
+    pattern[row][index] = value
     change(m.id, { pattern }, m.id + 'paint')
-    if (value && !engine.active) engine.preview(m, row)
+    if (value && !active && !engine.counting) engine.preview(m, row)
+  }
+  const replaceBar = (rows: boolean[][]) => {
+    select(bar)
+    const pattern = m.pattern.map((row, i) =>
+      row.slice(0, offset).concat(rows[i], row.slice(offset + DRUM_STEPS)),
+    )
+    change(m.id, { pattern })
   }
   const randomize = () => {
-    const pattern = m.pattern.map((row, lane) =>
+    const pattern = visible.map((row, lane) =>
       row.map((_, i) => {
         if (lane === 0) return i === 0 || Math.random() < (i % 2 ? 0.13 : 0.37)
         if (lane === 1) return i === 4 || i === 12 || Math.random() < 0.07
@@ -80,13 +170,65 @@ export function DrumsCard({ m }: { m: Drums }) {
         return Math.random() < (i % 4 ? 0.09 : 0.4)
       }),
     )
-    change(m.id, { pattern })
+    replaceBar(pattern)
   }
   return (
     <ModuleShell
       module={m}
+      controls={
+        <button
+          type="button"
+          className="drum-extend"
+          disabled={locked || bars === MAX_BARS}
+          aria-label={bars === 1 ? 'Make 4 bars' : 'Add 4 bars'}
+          title={
+            bars === MAX_BARS
+              ? 'Maximum of 32 bars'
+              : bars === 1
+                ? 'Make four editable copies of this bar'
+                : `Copy bars ${bars - 3}–${bars} to the end`
+          }
+          onClick={extend}
+        >
+          {bars === 1 ? (
+            <>
+              <CopyPlus size={14} /> Make 4 bars
+            </>
+          ) : (
+            <>
+              <Plus size={14} /> 4 bars
+            </>
+          )}
+        </button>
+      }
       menu={(close) => (
         <>
+          {bars > 1 && (
+            <>
+              <Item
+                icon={<Eraser />}
+                disabled={locked}
+                onClick={() => {
+                  replaceBar(visible.map((row) => row.map(() => false)))
+                  close()
+                }}
+              >
+                Clear bar {bar + 1}
+              </Item>
+              <Item
+                icon={<Minus />}
+                disabled={locked}
+                onClick={() => {
+                  edit((p) => resizeDrumLoop(p, m.id, -1))
+                  select(Math.max(0, Math.min(bar, bars - DRUM_GROUP - 1)))
+                  close()
+                }}
+              >
+                {bars === DRUM_GROUP ? 'Keep only bar 1' : 'Remove last 4 bars'}
+              </Item>
+              <div className="rule" />
+            </>
+          )}
           <Item
             icon={<Eraser />}
             disabled={locked}
@@ -95,24 +237,27 @@ export function DrumsCard({ m }: { m: Drums }) {
               close()
             }}
           >
-            Clear pattern
+            {bars > 1 ? 'Clear all bars' : 'Clear pattern'}
           </Item>
           <Item
             icon={<RotateCcw />}
             disabled={locked}
             onClick={() => {
-              change(m.id, { pattern: defaultPattern() })
+              const defaults = defaultPattern()
+              change(m.id, {
+                pattern: m.pattern.map((row, i) => row.map((_, j) => defaults[i][j % DRUM_STEPS])),
+              })
               close()
             }}
           >
-            Reset pattern
+            {bars > 1 ? 'Reset all bars' : 'Reset pattern'}
           </Item>
           <div className="rule" />
         </>
       )}
     >
       <div className="drum-body">
-        <div className="drum-options">
+        <div className={'drum-options' + (bars > 1 ? ' multi' : '')}>
           <Choice
             value={m.kit}
             label="Drum kit"
@@ -122,6 +267,36 @@ export function DrumsCard({ m }: { m: Drums }) {
             disabled={locked}
             onChange={(kit) => change(m.id, { kit })}
           />
+          {bars > 1 && (
+            <div className="drum-bars" role="group" aria-label="Drum bars">
+              <IconButton
+                label="Previous 4 drum bars"
+                disabled={first === 0}
+                onClick={() => select(first - DRUM_GROUP)}
+              >
+                <ChevronLeft size={15} />
+              </IconButton>
+              {Array.from({ length: DRUM_GROUP }, (_, i) => (
+                <button
+                  type="button"
+                  key={i}
+                  aria-label={'Drum bar ' + (first + i + 1)}
+                  aria-pressed={bar === first + i}
+                  aria-current={playing === first + i ? 'step' : undefined}
+                  onClick={() => select(first + i)}
+                >
+                  {first + i + 1}
+                </button>
+              ))}
+              <IconButton
+                label="Next 4 drum bars"
+                disabled={first + DRUM_GROUP >= bars}
+                onClick={() => select(first + DRUM_GROUP)}
+              >
+                <ChevronRight size={15} />
+              </IconButton>
+            </div>
+          )}
           <div className="swing">
             <label>Swing</label>
             <Slider
@@ -133,7 +308,12 @@ export function DrumsCard({ m }: { m: Drums }) {
             />
             <span>{Math.round(m.swing * 100)}%</span>
           </div>
-          <IconButton label="Randomize pattern" className="dice" disabled={locked} onClick={randomize}>
+          <IconButton
+            label={bars === 1 ? 'Randomize pattern' : 'Randomize bar ' + (bar + 1)}
+            className="dice"
+            disabled={locked}
+            onClick={randomize}
+          >
             <Dice5 size={17} />
           </IconButton>
         </div>
@@ -148,15 +328,20 @@ export function DrumsCard({ m }: { m: Drums }) {
             if (d.visited.has(step)) return
             d.visited.add(step)
             const [i, j] = step.split(',').map(Number)
-            changeStep(i, j, d.enabled)
+            changeStep(i, j, d.enabled, d.bar)
           }}
           onLostPointerCapture={() => {
             drag.current = null
             session.endGroup()
           }}
         >
-          <StepNumbers m={m} />
-          {m.pattern.map((row, i) => (
+          <StepNumbers
+            m={m}
+            bar={bar}
+            playing={playing}
+            follow={pinned && bars > 1 ? () => setPinned(false) : undefined}
+          />
+          {visible.map((row, i) => (
             <div className="step-row" key={i}>
               <button className="lane" title={'Preview ' + LANES[i]} onClick={() => engine.preview(m, i)}>
                 {instrument(i)}
@@ -175,6 +360,7 @@ export function DrumsCard({ m }: { m: Drums }) {
                     e.currentTarget.setPointerCapture(e.pointerId)
                     drag.current = {
                       pointer: e.pointerId,
+                      bar,
                       enabled: !enabled,
                       visited: new Set([i + ',' + j]),
                     }

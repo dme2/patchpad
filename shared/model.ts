@@ -5,7 +5,10 @@ export const MAX_MODULES = 48
 export const MAX_SECONDS = 180
 export const TEMPO_MIN = 40
 export const TEMPO_MAX = 240
-export const BAR_OPTIONS = [1, 2, 4, 8, 16, 32] as const
+export const BAR_OPTIONS = [1, 2, 4, 8, 12, 16, 20, 24, 28, 32] as const
+export const MAX_BARS = BAR_OPTIONS[BAR_OPTIONS.length - 1]
+export const DRUM_STEPS = 16
+export const DRUM_GROUP = 4
 export const LANES = ['Kick', 'Snare', 'Hi-hat', 'Clap'] as const
 export const WAVES = ['sine', 'triangle', 'sawtooth', 'square'] as const
 export const KITS = ['Studio', 'Analog', 'Lo-fi'] as const
@@ -69,7 +72,23 @@ const drumSchema = z.object({
   volume: unit,
   kit: z.enum(KITS),
   swing: z.number().min(0).max(0.65),
-  pattern: z.array(z.array(z.boolean()).length(16)).length(4),
+  // Older boards store a single bar. Extended patterns keep the same four
+  // lanes with sixteen consecutive steps per bar.
+  pattern: z
+    .array(
+      z
+        .array(z.boolean())
+        .min(DRUM_STEPS)
+        .max(MAX_BARS * DRUM_STEPS),
+    )
+    .length(LANES.length)
+    .refine((rows) => {
+      const steps = rows[0]?.length
+      return (
+        (steps === DRUM_STEPS || steps % (DRUM_STEPS * DRUM_GROUP) === 0) &&
+        rows.every((row) => row.length === steps)
+      )
+    }, 'Drum lanes must span one bar or equal groups of four bars.'),
 })
 const tabSchema = z.object({
   ...base,
@@ -113,6 +132,7 @@ export const clipSchema = z.discriminatedUnion('kind', [
 const trackSchema = z.object({
   source: id.nullable(),
   clip: clipSchema.nullable(),
+  liveDrums: z.boolean().optional(),
   armed: z.boolean(),
   mute: z.boolean(),
   solo: z.boolean(),
@@ -195,7 +215,7 @@ export function defaultPattern() {
     [4, 12],
     [0, 2, 4, 6, 8, 10, 12, 14, 15],
     [4, 11, 12],
-  ].map((row) => Array.from({ length: 16 }, (_, i) => row.includes(i)))
+  ].map((row) => Array.from({ length: DRUM_STEPS }, (_, i) => row.includes(i)))
 }
 export function createModule(kind: Kind, x: number, y: number): BoardModule {
   const common = { id: uid(), x, y, name: NAMES[kind] }
@@ -291,7 +311,14 @@ export function mapTracks(
 export function setInput(p: Project, port: Port, source: string | null) {
   if (source && source !== 'mic' && !findSource(p, source)) return p
   return mapTracks(p, (track, i, r) =>
-    r.id !== port.module || port.track !== i ? track : { ...track, source, armed: !!source },
+    r.id !== port.module || port.track !== i
+      ? track
+      : {
+          ...track,
+          source,
+          armed: !!source,
+          liveDrums: source === track.source ? track.liveDrums : undefined,
+        },
   )
 }
 
@@ -303,7 +330,9 @@ export function removeModule(p: Project, id: string): Project {
       if (isSource(m) && m.clock === id) return { ...m, clock: undefined }
       return m
     })
-  return mapTracks({ ...p, modules }, (t) => (t.source === id ? { ...t, source: null, armed: false } : t))
+  return mapTracks({ ...p, modules }, (t) =>
+    t.source === id ? { ...t, source: null, armed: false, liveDrums: undefined } : t,
+  )
 }
 
 export function clockRate(p: Project, instrument?: Source) {
@@ -311,11 +340,52 @@ export function clockRate(p: Project, instrument?: Source) {
   return clock && clock.kind === 'clock' ? clock.rate : 1
 }
 
+export function drumBars(drums: Drums) {
+  return drums.pattern[0].length / DRUM_STEPS
+}
+
+export function resizeDrumLoop(project: Project, id: string, direction: 1 | -1) {
+  const drum = findSource(project, id)
+  if (drum?.kind !== 'drums') return project
+  const bars = drumBars(drum)
+  if (direction === 1 ? bars === MAX_BARS : bars === 1) return project
+  const next =
+    direction === 1 ? (bars === 1 ? DRUM_GROUP : bars + DRUM_GROUP) : Math.max(1, bars - DRUM_GROUP)
+  const pattern = drum.pattern.map((row) => {
+    if (next < bars) return row.slice(0, next * DRUM_STEPS)
+    if (bars === 1) return Array.from({ length: next * DRUM_STEPS }, (_, i) => row[i % DRUM_STEPS])
+    return row.concat(row.slice(-DRUM_GROUP * DRUM_STEPS))
+  })
+  // Keep any longer arrangement intact. At half speed each drum bar needs
+  // two transport bars, up to the maximum project length.
+  const needed = Math.max(next, next / clockRate(project, drum))
+  const updated = {
+    ...project,
+    bars: next > bars ? clamp(needed, project.bars, MAX_BARS) : project.bars,
+    modules: project.modules.map((m) => (m === drum ? { ...drum, pattern } : m)),
+  }
+  if (next < bars) return updated
+  // An existing drum take would otherwise hide the new bars. Keep its hits
+  // intact so the player can switch back from the track menu.
+  return mapTracks(updated, (t) =>
+    t.source === id && t.clip?.kind === 'drums' ? { ...t, liveDrums: true } : t,
+  )
+}
+
+export function playsPattern(t: Track, source: Source | undefined, recording: boolean) {
+  return (
+    (source?.kind === 'drums' || source?.kind === 'tab') &&
+    (!t.clip ||
+      (recording && t.armed) ||
+      (source.kind === 'drums' && t.clip.kind === 'drums' && !!t.liveDrums))
+  )
+}
+
 export function drumHits(drums: Drums, bars: number, rate = 1): DrumHit[] {
   const hits: DrumHit[] = []
-  for (let step = 0; step < bars * 16 * rate; step++) {
+  for (let step = 0; step < bars * DRUM_STEPS * rate; step++) {
     drums.pattern.forEach((row, lane) => {
-      if (row[step % 16]) hits.push({ at: (step + (step % 2) * drums.swing) / (4 * rate), lane })
+      if (row[step % row.length]) hits.push({ at: (step + (step % 2) * drums.swing) / (4 * rate), lane })
     })
   }
   return hits

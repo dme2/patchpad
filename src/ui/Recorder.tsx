@@ -1,13 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, useSyncExternalStore } from 'react'
 import {
   ArrowDownToLine,
   ChevronDown,
   Circle,
   FileAudio,
+  Headphones,
   Mic,
   Piano,
   Plus,
   Repeat2,
+  Rows3,
   Trash2,
   Unplug,
   Upload,
@@ -19,6 +21,7 @@ import {
   clockRate,
   findSource,
   isSource,
+  playsPattern,
   setInput,
   type DrumHit,
   type Drums,
@@ -30,7 +33,18 @@ import {
 import { tabNotes } from '../../shared/tab.ts'
 import { download, encodeMidi } from '../audio/codec'
 import { drumPeaks, projectSeconds } from '../audio/sound'
-import { Choice, Glyph, IconButton, Item, Level, Pop, useEngine, useMode, useStudio } from './controls'
+import {
+  Choice,
+  Glyph,
+  IconButton,
+  Item,
+  Level,
+  Pop,
+  useAudioSettings,
+  useEngine,
+  useMode,
+  useStudio,
+} from './controls'
 import { PianoRoll } from './PianoRoll'
 import { Jack, ModuleShell } from './Module'
 
@@ -104,7 +118,9 @@ function LiveClip({ track: t }: { track: Track }) {
 }
 
 function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index: number }) {
-  const { project, track, edit, toast, chooseFile } = useStudio()
+  const { project, track, edit, toast, chooseFile, audioDevices } = useStudio()
+  const { input } = useAudioSettings()
+  const inputName = input.id ? input.label : 'Microphone'
   const engine = useMode()
   const [editing, setEditing] = useState(false)
   const t = r.tracks[i]
@@ -118,7 +134,7 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
       ? 'Drums'
       : source.name
     : mic
-      ? 'Microphone'
+      ? inputName
       : clip?.kind === 'audio'
         ? clip.title
         : clip?.kind === 'synth'
@@ -128,7 +144,7 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
             : 'Track ' + (i + 1)
   const drum = source?.kind === 'drums' ? source : undefined
   const tab = source?.kind === 'tab' ? source : undefined
-  const preview = (drum || tab) && (!clip || (engine.recording && t.armed))
+  const preview = playsPattern(t, source, engine.recording)
   const rate = clockRate(project, source)
   const liveHits = useMemo(() => (drum ? drumHits(drum, project.bars, rate) : []), [drum, project.bars, rate])
   const liveTab = useMemo(() => (tab ? tabNotes(tab, project.bars, rate) : []), [tab, project.bars, rate])
@@ -152,6 +168,21 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
         />
       </div>
       <div className="rule" />
+      {drum && clip?.kind === 'drums' && (
+        <>
+          <Item
+            icon={<Rows3 />}
+            disabled={engine.locked}
+            onClick={() => {
+              change({ liveDrums: !t.liveDrums })
+              close()
+            }}
+          >
+            {t.liveDrums ? 'Play recorded drums' : 'Play live drum pattern'}
+          </Item>
+          <div className="rule" />
+        </>
+      )}
       {editable && (
         <>
           <Item
@@ -199,7 +230,17 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
           close()
         }}
       >
-        Microphone
+        {inputName}
+      </Item>
+      <Item
+        icon={<Headphones />}
+        disabled={engine.locked}
+        onClick={() => {
+          close()
+          audioDevices(port)
+        }}
+      >
+        Audio devices…
       </Item>
       {!!t.source && (
         <Item
@@ -228,7 +269,11 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
         <Item
           icon={<ArrowDownToLine />}
           onClick={() => {
-            download(name + '.mid', encodeMidi(project.tempo, notes ?? [], hits ?? []), 'audio/midi')
+            download(
+              name + '.mid',
+              encodeMidi(project.tempo, notes ?? [], hits ?? [], hits ? project.bars * 4 : 0),
+              'audio/midi',
+            )
             close()
           }}
         >
@@ -256,7 +301,7 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
           disabled={engine.locked}
           danger
           onClick={() => {
-            change({ clip: null })
+            change({ clip: null, liveDrums: undefined })
             close()
           }}
         >
@@ -338,6 +383,9 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
         {!!notes?.length && <Roll notes={notes} beats={project.bars * 4} />}
         {preview && tab && !notes?.length && <span className="tab-waiting">Add frets to the tab</span>}
         {hits && kit && <DrumWave hits={hits} kit={kit} />}
+        {drum && clip?.kind === 'drums' && t.liveDrums && !isRecording && (
+          <span className="drum-live">Live</span>
+        )}
         {clip?.kind === 'audio' && !preview && (
           <Wave peaks={clip.peaks} width={clip.duration / projectSeconds(project)} />
         )}
@@ -346,21 +394,61 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
     </div>
   )
 }
-function Playhead() {
+function Playhead({ id }: { id: string }) {
   const { project } = useStudio()
-  const engine = useEngine()
+  const engine = useMode()
+  const beat = useSyncExternalStore(engine.subscribe, () => engine.beatFor(id))
   return (
     <span
       className={'playhead' + (engine.recording ? ' red' : '')}
-      style={{ left: (engine.beat / (project.bars * 4)) * 100 + '%' }}
+      style={{ left: (beat / (project.bars * 4)) * 100 + '%' }}
     />
+  )
+}
+
+function Ruler({ id }: { id: string }) {
+  const { project, engine } = useStudio()
+  const labelEvery = project.bars > 16 ? 4 : project.bars > 8 ? 2 : 1
+  const barLabels = project.bars / labelEvery
+  const position = useSyncExternalStore(engine.subscribe, () => Math.floor(engine.beatFor(id)))
+  return (
+    <div className="ruler">
+      <div className="ruler-side" />
+      <div
+        className="marks"
+        role="slider"
+        tabIndex={0}
+        aria-label="Playback position"
+        aria-valuemin={0}
+        aria-valuemax={project.bars * 4}
+        aria-valuenow={position}
+        title="Click to move playhead"
+        onPointerDown={(e) => {
+          const rect = e.currentTarget.getBoundingClientRect()
+          engine.seek(((e.clientX - rect.left) / rect.width) * project.bars * 4, id)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+            engine.seek(engine.beatFor(id) + (e.key === 'ArrowLeft' ? -1 : 1), id)
+        }}
+      >
+        {Array.from({ length: barLabels }, (_, n) => (
+          <span key={n}>
+            {1 + n * labelEvery}
+            <i />
+            <i />
+            <i />
+          </span>
+        ))}
+        <Playhead id={id} />
+      </div>
+    </div>
   )
 }
 
 export function Recorder({ m }: { m: RecorderModule }) {
   const { project, edit } = useStudio()
   const engine = useMode()
-  const barLabels = Math.min(8, project.bars)
   return (
     <ModuleShell
       module={m}
@@ -403,37 +491,7 @@ export function Recorder({ m }: { m: RecorderModule }) {
       )}
     >
       <div className="timeline">
-        <div className="ruler">
-          <div className="ruler-side" />
-          <div
-            className="marks"
-            role="slider"
-            tabIndex={0}
-            aria-label="Playback position"
-            aria-valuemin={0}
-            aria-valuemax={project.bars * 4}
-            aria-valuenow={Math.floor(engine.beat)}
-            title="Click to move playhead"
-            onPointerDown={(e) => {
-              const rect = e.currentTarget.getBoundingClientRect()
-              engine.seek(((e.clientX - rect.left) / rect.width) * project.bars * 4)
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
-                engine.seek(engine.beat + (e.key === 'ArrowLeft' ? -1 : 1))
-            }}
-          >
-            {Array.from({ length: barLabels }, (_, n) => (
-              <span key={n}>
-                {1 + (n * project.bars) / barLabels}
-                <i />
-                <i />
-                <i />
-              </span>
-            ))}
-            <Playhead />
-          </div>
-        </div>
+        <Ruler id={m.id} />
         {m.tracks.map((_, i) => (
           <TrackLine key={i} index={i} recorder={m} />
         ))}

@@ -27,7 +27,7 @@ import {
 } from '../shared/model.ts'
 import { exportBoard, importBoard } from './backup'
 import { Engine } from './audio/engine'
-import { createProject, type Edit, type Session } from './session'
+import { createProject, projectUrl, type Edit, type Session } from './session'
 import { fit, portAt, positionFor, scaleAt, toWorld, type View } from './geometry'
 import { cursor, Glyph, Modal, StudioProvider, tint } from './ui/controls'
 import { Sketch, useInk } from './ui/Ink'
@@ -39,6 +39,8 @@ import { TabCard } from './ui/TabEditor'
 import { Recorder } from './ui/Recorder'
 import { ClockCard, NoteCard } from './ui/Extras'
 import { Dock, Header, Help, RenameDialog } from './ui/Chrome'
+import { AudioDevicesDialog } from './ui/AudioDevices'
+import { ProjectLibrary } from './ui/ProjectLibrary'
 
 function renderModule(m: BoardModule) {
   switch (m.kind) {
@@ -56,7 +58,8 @@ function renderModule(m: BoardModule) {
       return <ClockCard m={m} key={m.id} />
   }
 }
-type DialogState = { type: 'help' | 'rename' | 'save' | 'link'; id?: string }
+type DialogState =
+  { type: 'help' | 'rename' | 'save' | 'link' | 'projects'; id?: string } | { type: 'audio'; port?: Port }
 type Surface = { w: number; h: number; left: number; top: number }
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 function follow(
@@ -484,6 +487,10 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
       return
     }
     if (busy || working) return
+    if (action === 'projects') {
+      setDialog({ type: 'projects' })
+      return
+    }
     if (action === 'import') {
       backup.current?.click()
       return
@@ -506,7 +513,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
           : action === 'new' || action === 'starter'
             ? (await createProject(action === 'new')).id
             : action
-      location.assign(new URL('p/' + id, document.baseURI).href)
+      location.assign(projectUrl(id))
     } catch (e) {
       toast((e as Error).message)
     } finally {
@@ -555,6 +562,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
         else if (hand || ink.settings.mode) pan(false)
         else void engine.stop()
       } else if (e.code === 'Space') {
+        if (el.closest('.module-play, .clock-controls button')) return
         e.preventDefault()
         engine.toggle()
       } else if (e.code === 'KeyR') engine.record()
@@ -612,6 +620,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
         moving: moving?.id,
         beginDrag,
         chooseFile,
+        audioDevices: (port) => setDialog({ type: 'audio', port }),
         labels,
         toggleLabels: () => toggleLabels((v) => !v),
       }}
@@ -708,6 +717,17 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
       )}
       {dialog?.type === 'rename' && <RenameDialog id={dialog.id} close={close} />}
       {dialog?.type === 'help' && <Help close={close} />}
+      {dialog?.type === 'projects' && (
+        <ProjectLibrary
+          current={session}
+          close={close}
+          open={(id) => {
+            close()
+            if (id !== session.id) void navigate(id)
+          }}
+        />
+      )}
+      {dialog?.type === 'audio' && <AudioDevicesDialog port={dialog.port} close={close} />}
       {dialog?.type === 'link' && (
         <Modal title="Project link" close={close}>
           <p>Anyone who can reach this server and has this link can edit the project.</p>
@@ -793,7 +813,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
               return
             }
             const id = await importBoard(selected)
-            location.assign(new URL('p/' + id, document.baseURI).href)
+            location.assign(projectUrl(id))
           } catch (error) {
             toast((error as Error).message)
           } finally {

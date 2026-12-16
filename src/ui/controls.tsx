@@ -42,6 +42,7 @@ export type StudioControls = {
   moving?: string
   beginDrag: (e: PointerEvent, m: BoardModule) => void
   chooseFile: (port: Port) => void
+  audioDevices: (port?: Port) => void
   labels: boolean
   toggleLabels: () => void
 }
@@ -52,6 +53,14 @@ export function useEngine() {
   const { engine } = useStudio()
   useSyncExternalStore(engine.subscribe, engine.snapshot)
   return engine
+}
+export function useModuleState(id: string) {
+  const { engine } = useStudio()
+  return useSyncExternalStore(engine.subscribe, () => engine.moduleState(id))
+}
+export function useAudioSettings() {
+  const { devices } = useStudio().engine
+  return useSyncExternalStore(devices.subscribe, devices.snapshot)
 }
 export function useMode() {
   const { engine } = useStudio()
@@ -279,12 +288,14 @@ export function Modal({
   children,
   wide,
   className,
+  actions,
 }: {
   title: string
   close: () => void
   children: ReactNode
   wide?: boolean
   className?: string
+  actions?: ReactNode
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -316,6 +327,7 @@ export function Modal({
     >
       <div className="modal-title">
         <h2>{title}</h2>
+        {actions}
         <IconButton label="Close" onClick={close}>
           <X size={18} />
         </IconButton>

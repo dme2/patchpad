@@ -1,6 +1,7 @@
 import { MAX_SECONDS, type AudioClip } from '../../shared/model.ts'
 import type { Session } from '../session.ts'
 import { encodeWave, waveformPeaks, download } from './codec.ts'
+import { openInput, stopStream, type AudioPort, type InputMode } from './devices.ts'
 
 const loaded = new WeakSet<AudioContext>()
 export class Microphone {
@@ -9,10 +10,14 @@ export class Microphone {
   private processor: AudioWorkletNode
   private rate: number
   private first = Infinity
-  private samples?: Float32Array
+  private samples?: Float32Array[]
+  private count: number
+  private closed = false
+  error?: string
+  onError?: (message: string) => void
   level = 0
 
-  static async connect(ctx: AudioContext) {
+  static async connect(ctx: AudioContext, device: AudioPort, mode: InputMode) {
     if (!navigator.mediaDevices?.getUserMedia || !ctx.audioWorklet) {
       throw new Error(
         'Microphone recording needs HTTPS or localhost and a browser with AudioWorklet support.',
@@ -22,52 +27,75 @@ export class Microphone {
       await ctx.audioWorklet.addModule(new URL('capture.js', document.baseURI).href)
       loaded.add(ctx)
     }
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-    })
+    const stream = await openInput(device, mode)
     try {
-      return new Microphone(ctx, stream)
+      return new Microphone(ctx, stream, mode)
     } catch (e) {
-      stream.getTracks().forEach((t) => t.stop())
+      stopStream(stream)
       throw e
     }
   }
 
-  private constructor(ctx: AudioContext, stream: MediaStream) {
+  private constructor(ctx: AudioContext, stream: MediaStream, mode: InputMode) {
     this.stream = stream
     this.rate = ctx.sampleRate
+    this.count = mode === 'stereo' ? 2 : 1
     this.input = ctx.createMediaStreamSource(stream)
     this.processor = new AudioWorkletNode(ctx, 'patchpad-capture', {
       numberOfOutputs: 1,
       outputChannelCount: [1],
+      channelInterpretation: 'discrete',
+      processorOptions: { mode },
     })
-    this.processor.port.onmessage = ({ data }: MessageEvent<{ at: number; samples: Float32Array }>) => {
+    const fail = (message: string) => {
+      if (this.closed || this.error) return
+      this.error = message
+      this.onError?.(message)
+    }
+    stream.getAudioTracks()[0].onended = () => fail('Audio input disconnected.')
+    this.processor.onprocessorerror = () => fail('Audio input stopped working.')
+    this.processor.port.onmessage = ({
+      data,
+    }: MessageEvent<{ at: number; channels: Float32Array[] } | { missing: true }>) => {
+      if ('missing' in data) {
+        fail('Input 2 is unavailable. Select Mono mix or Input 1 in Audio devices.')
+        return
+      }
+      let peak = 0
+      for (const samples of data.channels) for (const value of samples) peak = Math.max(peak, Math.abs(value))
+      this.level = Math.max(peak, this.level * 0.96)
       if (!this.samples) return
       const offset = data.at - this.first
       const start = Math.max(0, -offset),
-        end = Math.min(data.samples.length, this.samples.length - offset)
+        end = Math.min(data.channels[0].length, this.samples[0].length - offset)
       if (start >= end) return
-      this.samples.set(data.samples.subarray(start, end), offset + start)
-      let peak = 0
-      for (const value of data.samples) peak = Math.max(peak, Math.abs(value))
-      this.level = Math.max(peak, this.level * 0.96)
+      for (let i = 0; i < this.count; i++)
+        this.samples[i].set(data.channels[i].subarray(start, end), offset + start)
     }
     // The processor intentionally produces silence. Never monitor a microphone back to the speakers.
     this.input.connect(this.processor).connect(ctx.destination)
   }
   start(zero: number, seconds: number) {
     this.first = Math.round(zero * this.rate)
-    this.samples = new Float32Array(Math.ceil(Math.min(MAX_SECONDS, seconds) * this.rate))
+    const size = Math.ceil(Math.min(MAX_SECONDS, seconds) * this.rate)
+    this.samples = Array.from({ length: this.count }, () => new Float32Array(size))
   }
   stop(duration: number) {
+    if (this.closed) return
+    this.closed = true
+    this.onError = undefined
+    this.stream.getAudioTracks()[0].onended = null
+    this.processor.onprocessorerror = null
+    this.processor.port.onmessage = null
     this.processor.port.close()
     this.input.disconnect()
     this.processor.disconnect()
-    this.stream.getTracks().forEach((t) => t.stop())
-    const size = Math.min(this.samples?.length || 0, Math.round(this.rate * duration))
-    if (size < 1 || !this.samples || !this.samples.subarray(0, size).some((s) => s !== 0)) return
-    const buffer = new AudioBuffer({ length: size, numberOfChannels: 1, sampleRate: this.rate })
-    buffer.getChannelData(0).set(this.samples.subarray(0, size))
+    stopStream(this.stream)
+    const size = Math.min(this.samples?.[0].length || 0, Math.round(this.rate * duration))
+    if (size < 1 || !this.samples || !this.samples.some((ch) => ch.subarray(0, size).some((s) => s !== 0)))
+      return
+    const buffer = new AudioBuffer({ length: size, numberOfChannels: this.count, sampleRate: this.rate })
+    for (let i = 0; i < this.count; i++) buffer.getChannelData(i).set(this.samples[i].subarray(0, size))
     return buffer
   }
 }

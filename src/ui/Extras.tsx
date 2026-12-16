@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ALargeSmall, Check, Metronome, Play, Square, Cable, Unplug } from 'lucide-react'
 import { clamp, CLOCK_RATES, TEMPO_MAX, TEMPO_MIN, type BoardModule, type Note } from '../../shared/model.ts'
-import { IconButton, Item, Modal, Pop, Stepper, useEngine, useMode, useStudio } from './controls'
+import { IconButton, Item, Modal, Pop, Stepper, useMode, useModuleState, useStudio } from './controls'
 import { ModuleShell } from './Module'
 
 export function NoteCard({ m }: { m: Note }) {
@@ -164,10 +164,15 @@ export function ClickToggle() {
   )
 }
 export function ClockCard({ m }: { m: Extract<BoardModule, { kind: 'clock' }> }) {
-  const engine = useEngine()
+  const engine = useMode()
   const { change } = useStudio()
   const [outputs, setOutputs] = useState<MIDIOutput[]>()
   const sending = engine.clock?.module === m.id
+  const state = useModuleState(m.id)
+  const active = engine.counting || state !== 'stopped'
+  const beat = useSyncExternalStore(engine.subscribe, () =>
+    engine.counting ? engine.countBeat - 1 : state === 'playing' ? Math.floor(engine.beatFor(m.id)) % 4 : -1,
+  )
   const chooseOutput = async () => {
     if (!navigator.requestMIDIAccess) {
       engine.notice('Web MIDI is unavailable in this browser. Try Chrome over HTTPS or localhost.')
@@ -225,8 +230,8 @@ export function ClockCard({ m }: { m: Extract<BoardModule, { kind: 'clock' }> })
           {!!outputs.length ? (
             <>
               <p>
-                Choose a device to receive clock ticks and start, continue, and stop messages during playback
-                and recording. This choice lasts until you close the page.
+                Choose a device to receive MIDI clock and transport messages when this clock’s group plays or
+                the whole board plays or records. This choice lasts until you close the page.
               </p>
               <div className="midi-outputs">
                 {outputs.map((out, i) => (
@@ -254,21 +259,18 @@ export function ClockCard({ m }: { m: Extract<BoardModule, { kind: 'clock' }> })
       <div className="clock-body">
         <div className="beat-lights">
           {[0, 1, 2, 3].map((i) => (
-            <span key={i} className={engine.active && Math.floor(engine.beat) % 4 === i ? 'lit' : ''} />
+            <span key={i} className={active && beat === i ? 'lit' : ''} />
           ))}
         </div>
         <TempoControl />
         <div className="clock-controls">
           <Tap />
           <IconButton
-            label={engine.active ? 'Stop clock' : 'Start clock'}
-            onClick={() => (engine.active ? void engine.stop() : engine.toggle())}
+            label={active ? 'Stop clock' : 'Start clock'}
+            disabled={engine.locked}
+            onClick={() => engine.toggleModule(m.id)}
           >
-            {engine.active ? (
-              <Square size={14} fill="currentColor" />
-            ) : (
-              <Play size={14} fill="currentColor" />
-            )}
+            {active ? <Square size={14} fill="currentColor" /> : <Play size={14} fill="currentColor" />}
           </IconButton>
         </div>
         <div

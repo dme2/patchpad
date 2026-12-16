@@ -1,5 +1,6 @@
 import {
   clamp,
+  drumBars,
   isSource,
   setInput,
   type AuxInput,
@@ -31,6 +32,40 @@ export function connections(p: Project): Connection[] {
     }
   }
   return result
+}
+
+// Recorder inputs and clock cables link playback in both directions. Each
+// member points at the same set, including across fans and shared sources.
+export function playbackGroups(project: Project) {
+  const groups = new Map<string, Set<string>>()
+  for (const m of project.modules) {
+    if (m.kind !== 'note') groups.set(m.id, new Set([m.id]))
+  }
+  for (const { source, target, input } of connections(project)) {
+    if (input === 'note') continue
+    const a = groups.get(source.id)!
+    const b = groups.get(target.id)!
+    if (a === b) continue
+    for (const id of b) {
+      a.add(id)
+      groups.set(id, a)
+    }
+  }
+  return groups
+}
+
+// Use the regular mixer on the cable group alone, including its solo buttons.
+// An unpatched instrument plays its own phrase even on a longer board.
+export function playbackProject(project: Project, group: Set<string>): Project {
+  const modules = project.modules.filter((m) => group.has(m.id))
+  const single = modules.length === 1 ? modules[0] : undefined
+  const bars =
+    single?.kind === 'drums'
+      ? drumBars(single)
+      : single?.kind === 'tab'
+        ? single.measures.length
+        : project.bars
+  return { ...project, modules, bars }
 }
 
 // Both drag directions and two-tap patching resolve to the same typed connection.

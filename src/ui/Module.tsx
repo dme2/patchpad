@@ -1,8 +1,47 @@
-import { Copy, Ellipsis, GripVertical, Pencil, Trash2, Unplug } from 'lucide-react'
+import {
+  Copy,
+  Ellipsis,
+  GripVertical,
+  LoaderCircle,
+  Pencil,
+  Play,
+  Square,
+  Trash2,
+  Unplug,
+} from 'lucide-react'
 import type { ReactNode } from 'react'
 import { COLORS, isSource, portLocation, SIZES, type AuxInput, type BoardModule } from '../../shared/model.ts'
 import { connectionFor, portKey, unplug } from '../../shared/wiring.ts'
-import { Glyph, Item, Level, Pop, tint, useMode, useStudio } from './controls'
+import { Glyph, IconButton, Item, Level, Pop, tint, useMode, useModuleState, useStudio } from './controls'
+
+function ModulePlay({ module: m }: { module: BoardModule }) {
+  const { engine, project } = useStudio()
+  const state = useModuleState(m.id)
+  const running = state !== 'stopped'
+  const label = (running ? 'Stop ' : 'Play ') + m.name
+  const group = engine.groupFor(m.id)
+  const linked = project.modules
+    .filter((other) => other.id !== m.id && group?.has(other.id))
+    .map((other) => other.name)
+  return (
+    <IconButton
+      className="module-play"
+      label={label}
+      title={linked.length ? label + ' · Linked to ' + linked.join(', ') : label + ' only'}
+      aria-pressed={running}
+      disabled={engine.locked}
+      onClick={() => engine.toggleModule(m.id)}
+    >
+      {state === 'loading' ? (
+        <LoaderCircle size={16} className="spin" />
+      ) : running ? (
+        <Square size={14} fill="currentColor" />
+      ) : (
+        <Play size={15} fill="currentColor" />
+      )}
+    </IconButton>
+  )
+}
 
 export function ModuleShell({
   module: m,
@@ -46,6 +85,7 @@ export function ModuleShell({
           <GripVertical size={15} />
         </div>
         <div className="module-actions" onPointerDown={(e) => e.stopPropagation()}>
+          {(m.kind === 'drums' || m.kind === 'recorder' || m.kind === 'tab') && <ModulePlay module={m} />}
           {source && (
             <Level
               label={m.name}

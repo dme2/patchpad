@@ -6,8 +6,8 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 
-// Only direct loopback requests can use local-only features such as Mac
-// MIDI and the complete project library. Exclude proxies and other hosts.
+// Mac MIDI is only available over direct loopback connections.
+// Exclude proxies and other hosts.
 export function isLocalRequest(req) {
   const { remoteAddress, localAddress, localPort } = req.socket
   const h = req.headers

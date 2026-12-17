@@ -26,11 +26,19 @@ Extract the ZIP and use the inner `Patchpad/` directory as the working directory
 | `PATCHPAD_PATH` | `/music` | Match the table above. Use only the path, without a domain. |
 | `PATCHPAD_DB` | `/var/lib/patchpad/projects.sqlite` | Use an absolute filename on the persistent volume, outside the release and public web directories. |
 | `PATCHPAD_PASSWORD` | Set privately | Choose a unique password in the host's secret settings or use an existing sign-in gate covering the entire app and API. |
-| `PATCHPAD_LIBRARY_PASSWORD` | Optional owner password | Set a separate secret to allow access to the complete project list from a hosted browser. |
+| `PATCHPAD_LIBRARY_PASSWORD` | Leave unset for sharing | Set only if you want a separate password to discover projects the browser has never opened. |
 
 **A project URL grants edit access.** Anyone who can reach the app and has the link can read its notes, download audio and change the project. With no access gate, visitors can also create projects and upload audio. There are no individual accounts or view-only links. The built-in password uses [HTTP Basic authentication](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication#security_of_basic_authentication) and accepts any username. Use HTTPS and keep secrets out of URLs, source control and the web root.
 
-The library is at `/projects` or `/music/projects` under the example prefix. The default local app shows all boards on direct localhost connections. Hosted visitors see projects already known to their browser. Set `PATCHPAD_LIBRARY_PASSWORD` to enable **Unlock all projects** and require the secret for the full list, including locally. Keep that secret separate from the shared site password. It protects discovery of edit links. The site’s access gate still controls access to an individual project by URL.
+### Shared project library
+
+**After this update everyone admitted to Patchpad can find and edit all projects, including existing ones.** If the website has no sign-in, this includes the public. Leave `PATCHPAD_LIBRARY_PASSWORD` unset for this behavior. The site sign-in and `PATCHPAD_PASSWORD` still control access to the whole application.
+
+Deploy the updated **Node server** and its matching `dist/` folder together. Keep the same `PATCHPAD_PATH`, database and volume. If your database is inside the old installation, point `PATCHPAD_DB` to its existing absolute filename before switching releases. Restart the service. There is no data import or schema change for this update.
+
+Use `/projects` at the root or `/patchpad/projects` for a site mounted at `/patchpad`. The library lists every project on that server, including projects created by other visitors. The project menu still has four recent shortcuts per browser.
+
+To restrict discovery instead, configure a separate `PATCHPAD_LIBRARY_PASSWORD` and restart. Visitors will see only the projects they already know until they use **Unlock all projects**. This does not revoke individual edit links.
 
 On a managed host, configure one instance, automatic restarts and the settings above. Continue to step 3 if you manage the proxy, or step 4 if the host handles HTTPS and routing.
 
@@ -124,7 +132,7 @@ curl -sS -u patchpad -o /dev/null -w '%{http_code}\n' https://example.com/music/
 
 1. Open the HTTPS URL in a browser. Edit a note, move a module and record or import a short audio clip. Wait for **Saved**.
 2. Use **Copy link**. Open that exact `/music/p/<id>` URL in a private window, sign in and check the note, cables and audio playback.
-3. Visit `/music/projects` in a fresh browser profile. Verify it starts without unrelated boards. If you set the library password, use **Unlock all projects** to find the saved board by name. Restart the service and reopen the same project link. Repeat after the first redeploy to confirm the volume persists.
+3. Visit `/music/projects` in a fresh browser profile without opening a project link first. After site sign-in, the saved board should be visible. If you deliberately set a library password, select **Unlock all projects**. Restart the service and check the saved board again. Repeat after redeploying to confirm the volume persists.
 4. On the intended device, open **Audio** and try **Test input** and **Test output**. Check [microphone permission](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia), [speaker selection](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/selectAudioOutput) and, if used, [Web MIDI](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/requestMIDIAccess) over HTTPS. If your site sets a Permissions Policy, allow `microphone` and `speaker-selection` for the app’s own origin.
 
 Audio devices connect to each visitor’s browser. The web server needs no audio hardware or driver. Patchpad uses [Web Audio output selection](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/setSinkId) where available, then [media element routing](https://developer.mozilla.org/en-US/docs/Web/API/HTMLMediaElement/setSinkId) in browsers that support it. Other browsers follow the operating system’s output. The app stores device choices in browser storage and keeps them out of the project database.
@@ -162,4 +170,5 @@ Keep a protected copy off the server. Test recovery by starting a separate insta
 | 404 on a saved link, missing styles or a failed API call | Match `PATCHPAD_PATH` to the public URL and check that the proxy preserves the prefix. |
 | 413 during upload | Check all proxy and hosting limits. Patchpad accepts up to 36 MiB per WAV request, three minutes per clip and 4 MiB per project JSON request. |
 | A new demo appears after deployment | Open a known project URL. If that fails, verify the database filename and mounted volume before creating or restoring data. |
+| Only recently opened projects appear | Verify the new Node server is running and `PATCHPAD_LIBRARY_PASSWORD` is unset. Use **All projects** in the toolbar. The project menu shows just four shortcuts. |
 | 409 while saving | Another tab saved a newer revision. Choose **Save a copy** to preserve the edits in the current tab. |

@@ -138,6 +138,15 @@ dialog.library[open] {
   line-height: 1.45;
   border-radius: 9px;
 }
+.library-sharing {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 var(--inset) 16px;
+  color: #65656e;
+  font-size: 12px;
+  line-height: 1.45;
+}
 .library-access form {
   width: 100%;
 }

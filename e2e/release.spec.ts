@@ -20,7 +20,7 @@ test('standalone package runs without npm or a source tree and restores a backup
   const serve = async (file: string) => {
     const child = spawn(process.execPath, ['server.mjs'], {
       cwd,
-      env: { PORT: '0', HOST: '127.0.0.1', PATCHPAD_DB: file, PATCHPAD_PATH: '/music' },
+      env: { PORT: '0', HOST: '127.0.0.1', PATCHPAD_DB: file, PATCHPAD_PATH: '/patchpad' },
     })
     let stderr = ''
     child.stderr.on('data', (chunk) => {
@@ -54,10 +54,10 @@ test('standalone package runs without npm or a source tree and restores a backup
       await writeFile(dest, content)
     }
     server = await serve(db)
-    await page.goto(server.url + '/music/')
+    await page.goto(server.url + '/patchpad/')
     await expect(page.getByRole('heading', { name: 'MIDI Synth' })).toBeVisible()
     const location = new URL(page.url()).pathname
-    expect(location).toMatch(/^\/music\/p\/[a-f0-9-]{36}$/)
+    expect(location).toMatch(/^\/patchpad\/p\/[a-f0-9-]{36}$/)
     await page.locator('textarea').fill('In the distributed build')
     await page.getByRole('button', { name: 'Add Tab Editor' }).click()
     await page.getByRole('button', { name: '5 strings' }).click()
@@ -73,7 +73,11 @@ test('standalone package runs without npm or a source tree and restores a backup
     await server.close()
     server = undefined
     server = await serve(backupFile)
-    await page.goto(server.url + '/music/projects')
+    // A fresh origin and forwarding headers exercise the same library path
+    // used by a website visitor who has never received this project link.
+    await page.setExtraHTTPHeaders({ 'x-forwarded-proto': 'https' })
+    await page.goto(server.url + '/patchpad/projects')
+    await expect(page.getByRole('heading', { name: 'All projects' })).toBeVisible()
     const savedBoard = page.getByRole('link', { name: 'Open Midnight Loop' })
     await expect(savedBoard).toHaveAttribute('href', server.url + location)
     await savedBoard.click()

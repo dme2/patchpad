@@ -586,8 +586,8 @@ export function Help({ close }: { close: () => void }) {
         </p>
         <p>
           <b>Keep your work</b>Choose <strong>All projects</strong> beside the project name to find a board by
-          name or link. Anyone who can reach this server and has the link can edit. Download a project file
-          from the menu to move the whole board, including audio, to another server.
+          name or link. By default, everyone with access to Patchpad can find and edit all boards. Download a
+          project from the menu to move the board, including audio, to another server.
         </p>
         <div className="shortcuts">
           <span>

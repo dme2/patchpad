@@ -20,11 +20,17 @@ The archive contains no personal data. This build already includes the runtime d
 
 Click **All projects** beside the project name in the top bar. On narrow screens, tap the folder icon. You can also choose **All projects** from the project menu, which keeps shortcuts to your four most recent other boards. Press **Escape** or click **Close** to return to your board.
 
-The local library includes all boards in the current database, including demos, blank boards, duplicates and imports. It also works from another browser on this Mac. If there are more than 50 results, click **Show all** beside the count to see them in one list or use the button at the bottom to load the next batch. Search and sorting always cover the entire library.
+The shared library lists every board in the server’s database, including demos, blank boards, duplicates and imports. You can open a project created in a different browser without first receiving its link. If there are more than 50 results, click **Show all** beside the count to see them in one list or use the button at the bottom to load the next batch. Search and sorting always cover the entire library.
 
 Search by title, project link or the first few characters of the project ID. Sort by **Last edited**, **Newest first** or **Name A–Z**. Click a row to open that project or its link icon to copy the address. Use the refresh button to see work saved in another browser. A dash in the **Created** column means an older board was edited before Patchpad tracked creation dates.
 
-For a site hosted at `/music`, bookmark `/music/projects`. Visitors see the projects their browser remembers. Set `PATCHPAD_LIBRARY_PASSWORD` in the server environment to offer **Unlock all projects**. Use a separate password for this list because anyone who unlocks it can access every edit link. **Lock library** returns to the browser’s list. Each project you open can still appear in the browser’s history and shortcuts.
+### Shared website library
+
+For a site mounted at `/patchpad`, bookmark `/patchpad/projects`. **All projects** shows the entire database by default, including older work. The four recent shortcuts in the project menu are specific to this browser. Use **Refresh projects** to see new work while the library is open.
+
+**Everyone with access to the app can discover and edit every project**, including its notes and recordings. On a public site this includes anyone who visits. Use the site’s existing sign-in or `PATCHPAD_PASSWORD` to control who can enter.
+
+Leave `PATCHPAD_LIBRARY_PASSWORD` unset for sharing. Setting it opts into a restricted library where each browser initially sees only the projects it has created or opened. **Unlock all projects** then requires that separate password. Known project links still grant edit access.
 
 ## Play a component or the whole board
 
@@ -144,7 +150,7 @@ Run one long-lived Node process with persistent disk storage. Static-only hostin
 | `PATCHPAD_PATH` | empty | Optional website path such as `/music` or `/tools/studio`. |
 | `PATCHPAD_DB` | `data/patchpad.sqlite` beside the server | Absolute path to the SQLite database on persistent storage. |
 | `PATCHPAD_PASSWORD` | empty | Optional shared password for the whole app. Any username is accepted. |
-| `PATCHPAD_LIBRARY_PASSWORD` | empty | Separate password for the full project list. With this set, local and hosted browsers both need it to unlock the list. |
+| `PATCHPAD_LIBRARY_PASSWORD` | empty | Leave empty for the shared library. Set a separate password only to restrict discovery of edit links. |
 
 For example, set a password in your hosting service's secret settings, create a writable persistent directory, then start the app with
 
@@ -171,7 +177,7 @@ For a dedicated subdomain, omit `PATCHPAD_PATH` and proxy the entire site. A new
 ### Access and storage
 
 - A project URL is an edit link. Anyone with access to the server and the link can read the notes, download recordings and change the project. There are no individual accounts, read-only links or simultaneous live collaboration. When two editors save different versions the second editor can save a separate copy.
-- For a personal website, set a shared password over HTTPS or put the app behind your own sign-in. Without an access gate, anyone who can reach the service can create projects and upload audio. If you open it to the public, put storage quotas and request limits at the hosting layer.
+- For a personal website, set a shared password over HTTPS or put the app behind your own sign-in. With the default shared library and no sign-in, the public can open and edit all saved boards, create projects and upload audio. If you open it to the public, put storage quotas and request limits at the hosting layer.
 - Keep the database outside the web root. Monitor disk usage. Uploaded audio stays in the database after a clip is cleared to support undo. There is no automatic expiration or garbage collection.
 - The recent list and recovery drafts use browser storage. The server holds the saved board. Check the cloud status before leaving. Keep the tab in the foreground while recording.
 

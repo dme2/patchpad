@@ -124,16 +124,13 @@ function validateProject(raw) {
   return result.data
 }
 
-// A project URL is an edit capability. Outside the local app, only return
-// links already known to this browser unless the owner unlocks the library.
+// Everyone admitted by the site can discover every project, including behind
+// a proxy. Only an explicit library password restricts discovery to known links.
 async function listProjects(db, req, res, libraryPassword) {
   const { ids = [], password } = await read(req)
   if (!Array.isArray(ids) || !ids.every((id) => typeof id === 'string' && uuid.test(id)))
     throw new RequestError(400, 'Invalid project list.')
-  const local = isLocalRequest(req) && req.headers.origin === 'http://' + req.headers.host
-  const all = libraryPassword
-    ? typeof password === 'string' && samePassword(password, libraryPassword)
-    : local
+  const all = !libraryPassword || (typeof password === 'string' && samePassword(password, libraryPassword))
   if (password !== undefined && !all) throw new RequestError(403, 'Incorrect library password.')
 
   // Read only the summary fields. The project document and recordings are

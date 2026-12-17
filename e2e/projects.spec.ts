@@ -240,7 +240,52 @@ test('a save conflict blocks a library switch and keeps local edits recoverable'
   await expect(rows(page)).toHaveCount(3)
 })
 
-test.describe('hosted project library', () => {
+test('a hosted library shows work by other browsers without any shared links', async ({
+  page,
+  site,
+  browser,
+}) => {
+  const headers = { 'x-forwarded-proto': 'https' }
+  const visitor = await browser.newContext({ extraHTTPHeaders: headers })
+  try {
+    const editor = await visitor.newPage()
+    await editor.goto(site + 'projects')
+    await click(editor, 'New project')
+    await menu(editor, 'Rename project')
+    await editor.getByLabel('Project name').fill('Band rehearsal')
+    await click(editor, 'Rename')
+    await expect(button(editor, 'Saved')).toBeVisible()
+    const original = editor.url()
+
+    await page.setExtraHTTPHeaders(headers)
+    await page.goto(site + 'projects')
+    await expect(page.getByRole('heading', { name: 'All projects' })).toBeVisible()
+    await expect(open(page, 'Band rehearsal')).toHaveAttribute('href', original)
+    await expect(button(page, 'Unlock all projects')).toHaveCount(0)
+    await expect(page.getByText('Everyone with access', { exact: false })).toBeVisible()
+    await menu(editor, 'Duplicate project')
+    await expect(editor.locator('.project-name')).toHaveText('Band rehearsal copy')
+    await click(page, 'Refresh projects')
+    await expect(rows(page)).toHaveCount(2)
+    await expect(open(page, 'Band rehearsal copy')).toHaveAttribute('href', editor.url())
+    await open(page, 'Band rehearsal copy').click()
+    await expect(page.locator('.project-name')).toHaveText('Band rehearsal copy')
+    await click(page, 'Show all projects')
+    await expect(rows(page)).toHaveCount(2)
+    await open(page, 'Band rehearsal').click()
+    await expect(page).toHaveURL(original)
+    await menu(page, 'Rename project')
+    await page.getByLabel('Project name').fill('Next rehearsal')
+    await click(page, 'Rename')
+    await expect(button(page, 'Saved')).toBeVisible()
+    await click(editor, 'Show all projects')
+    await expect(open(editor, 'Next rehearsal')).toHaveAttribute('href', original)
+  } finally {
+    await visitor.close()
+  }
+})
+
+test.describe('password-protected project library', () => {
   test.use({ libraryPassword: 'separate library pass' })
   test('a project created in another tab keeps all fifteen previous shortcuts accessible', async ({
     page,

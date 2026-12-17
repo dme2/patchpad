@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   SquareDashed,
+  Users,
   X,
 } from 'lucide-react'
 import { COLORS } from '../../shared/model.ts'
@@ -266,6 +267,12 @@ export function ProjectLibrary({ current, open, close }: Props) {
   )
   const body = (
     <>
+      {data?.scope === 'all' && !password.current && (
+        <div className="library-sharing">
+          <Users size={16} />
+          <span>Everyone with access to this Patchpad can open and edit these projects.</span>
+        </div>
+      )}
       {data?.scope === 'device' && (
         <div className="library-access">
           {unlocking ? (

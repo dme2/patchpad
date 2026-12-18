@@ -1,29 +1,32 @@
-import { projectSchema, type Kind, type Project } from '../shared/model.ts'
+import { mapTracks, projectSchema, type Kind, type Project } from '../shared/model.ts'
 
 type Document = { id: string; revision: number; project: Project }
 type Recent = { id: string; title: string }
 export type ProjectSummary = Recent & {
+  revision: number
   created: number | null
   modified: number
   kinds: Kind[]
   tempo: number
 }
 export type Library = { scope: 'all' | 'device'; canUnlock: boolean; projects: ProjectSummary[] }
-export type SaveState = 'saved' | 'saving' | 'offline' | 'conflict' | 'error'
+export type SaveState = 'saved' | 'saving' | 'offline' | 'conflict' | 'error' | 'deleted'
 export type Edit = (current: Project) => Project
 
 export class HttpError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  code?: string
+  constructor(message: string, status: number, code?: string) {
     super(message)
     this.status = status
+    this.code = code
   }
 }
 
 async function json<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
   const result = await response.json()
-  if (!response.ok) throw new HttpError(result.error || 'Request failed', response.status)
+  if (!response.ok) throw new HttpError(result.error || 'Request failed', response.status, result.code)
   return result
 }
 const body = (data: unknown) => ({
@@ -36,20 +39,24 @@ export const isLibraryPage = /^projects\/?$/.test(route)
 export const projectUrl = (id: string) => new URL('p/' + id, document.baseURI).href
 export const storagePrefix = base === '/' ? 'patchpad:' : 'patchpad:' + base + ':'
 const recentKey = storagePrefix + 'recent'
-export function recent(): Recent[] {
+const deletions =
+  typeof BroadcastChannel === 'undefined' ? undefined : new BroadcastChannel(storagePrefix + 'deleted')
+function storedRecent(): Recent[] | undefined {
   try {
-    const value = JSON.parse(localStorage.getItem(recentKey) || '[]')
-    return Array.isArray(value)
-      ? value.filter(
-          (i) =>
-            typeof i?.title === 'string' &&
-            typeof i.id === 'string' &&
-            /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(i.id),
-        )
-      : []
+    const value = JSON.parse(localStorage.getItem(recentKey) || 'null')
+    if (Array.isArray(value))
+      return value.filter(
+        (i) =>
+          typeof i?.title === 'string' &&
+          typeof i.id === 'string' &&
+          /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(i.id),
+      )
   } catch {
-    return []
+    /* private browsing */
   }
+}
+export function recent() {
+  return storedRecent() ?? []
 }
 function remember(id: string, title: string) {
   const list = [{ id, title }, ...recent().filter((i) => i.id !== id)]
@@ -60,14 +67,44 @@ function remember(id: string, title: string) {
   }
 }
 
-export function listProjects(signal: AbortSignal, current?: string, password?: string) {
+function removeShortcuts(ids: Set<string>) {
+  if (!ids.size) return
+  try {
+    const list = recent()
+    const kept = list.filter((entry) => !ids.has(entry.id))
+    if (kept.length !== list.length) localStorage.setItem(recentKey, JSON.stringify(kept))
+  } catch {
+    /* private browsing */
+  }
+}
+
+export async function deleteProject(id: string, revision: number) {
+  const deleted = await json<{ id: string }>('api/projects/' + id, {
+    method: 'DELETE',
+    ...body({ revision }),
+  })
+  if (deleted.id !== id) throw new Error('Could not verify deletion.')
+  removeShortcuts(new Set([id]))
+  try {
+    localStorage.removeItem(storagePrefix + 'draft:' + id)
+  } catch {
+    /* private browsing */
+  }
+  deletions?.postMessage(id)
+}
+
+export async function listProjects(signal: AbortSignal, current?: string, password?: string) {
   const ids = new Set(recent().map((entry) => entry.id))
   if (current) ids.add(current)
-  return json<Library>('api/projects/list', {
+  const result = await json<Library>('api/projects/list', {
     method: 'POST',
     ...body({ ids: [...ids], password }),
     signal,
   })
+  // Only prune missing IDs from this request. Another tab may have opened a board since then.
+  for (const p of result.projects) ids.delete(p.id)
+  if (!signal.aborted) removeShortcuts(ids)
+  return result
 }
 
 export async function createProject(blank: boolean, from?: string, project?: Project) {
@@ -78,15 +115,20 @@ export async function createProject(blank: boolean, from?: string, project?: Pro
 
 export async function openSession() {
   const requested = /^p\/([\w-]+)\/?$/.exec(route)?.[1]
-  const id = requested || recent()[0]?.id
+  const historyList = storedRecent()
+  const id = requested || historyList?.[0]?.id
   let doc: Document | undefined
   if (id) {
     try {
       doc = await json<Document>('api/projects/' + id)
     } catch (e) {
-      if (requested || !(e instanceof HttpError && e.status === 404)) throw e
+      if (!(e instanceof HttpError && e.status === 404)) throw e
+      if (e.code === 'project_missing') removeShortcuts(new Set([id]))
+      if (requested) throw e
     }
   }
+  // A returning visitor whose last project disappeared should not create another demo.
+  if (!doc && historyList) return
   doc ??= await createProject(false)
   history.replaceState({}, '', projectUrl(doc.id))
   return new Session(doc)
@@ -132,6 +174,9 @@ export class Session {
     }
     window.addEventListener('pagehide', this.onHide)
     window.addEventListener('online', this.retry)
+    deletions?.addEventListener('message', (e) => {
+      if (e.data === this.id) this.markDeleted()
+    })
     document.addEventListener('visibilitychange', this.onVisibility)
   }
 
@@ -140,6 +185,9 @@ export class Session {
   }
   get canRedo() {
     return !!this.redoStack.length
+  }
+  get deleted() {
+    return this.state === 'deleted'
   }
   get api() {
     return 'api/projects/' + this.id
@@ -152,6 +200,13 @@ export class Session {
   }
   private notify() {
     for (const f of this.listeners) f()
+  }
+  markDeleted() {
+    if (this.deleted) return
+    clearTimeout(this.timer)
+    this.state = 'deleted'
+    removeShortcuts(new Set([this.id]))
+    this.notify()
   }
   private onVisibility = () => {
     if (document.hidden) this.onHide()
@@ -202,6 +257,7 @@ export class Session {
   }
   private change(next: Project) {
     this.project = next
+    if (this.deleted) return this.notify()
     this.dirty = next !== this.saved || !!this.sending
     this.cache()
     if (this.state !== 'conflict') this.queueSave()
@@ -218,7 +274,7 @@ export class Session {
   flush = async (leaving = false): Promise<boolean> => {
     clearTimeout(this.timer)
     if (this.sending) await this.sending
-    if (this.state === 'conflict') return false
+    if (this.state === 'conflict' || this.deleted) return false
     if (!this.dirty) return true
     if (this.sending) return this.flush(leaving)
     const project = this.project
@@ -231,6 +287,7 @@ export class Session {
       keepalive: leaving && new Blob([payload.body]).size < 64000,
     })
       .then((result) => {
+        if (this.deleted) return
         this.revision = result.revision
         this.saved = project
         this.dirty = project !== this.project
@@ -240,6 +297,8 @@ export class Session {
         if (this.dirty) this.queueSave()
       })
       .catch((e) => {
+        if (this.deleted) return
+        if (e.code === 'project_missing') return this.markDeleted()
         this.error = e.message
         this.state = e.status === 409 ? 'conflict' : e.status ? 'error' : 'offline'
         if (this.state === 'offline') this.timer = window.setTimeout(this.retry, 5000)
@@ -249,14 +308,24 @@ export class Session {
         this.notify()
       })
     await this.sending
-    return !this.dirty || (this.state === 'saving' && this.flush(leaving))
+    return !this.deleted && (!this.dirty || (this.state === 'saving' && this.flush(leaving)))
   }
   async copy() {
+    // Another editor may have deleted the audio while this tab still has local edits.
+    const project = this.deleted
+      ? mapTracks(this.project, (t) => (t.clip?.kind === 'audio' ? { ...t, clip: null } : t))
+      : this.project
     const doc = await createProject(false, this.id, {
-      ...this.project,
+      ...project,
       title: (this.project.title + ' copy').slice(0, 80),
     })
-    if (this.state === 'conflict') localStorage.removeItem(this.draftKey)
+    if (this.state === 'conflict' || this.deleted) {
+      try {
+        localStorage.removeItem(this.draftKey)
+      } catch {
+        /* private browsing */
+      }
+    }
     return doc
   }
   discardConflict() {
@@ -269,6 +338,9 @@ export class Session {
       method: 'POST',
       headers: { 'Content-Type': 'audio/wav' },
       body: wav,
+    }).catch((e) => {
+      if (e.code === 'project_missing') this.markDeleted()
+      throw e
     })
   async audio(id: string) {
     const response = await fetch(this.api + '/audio/' + id)

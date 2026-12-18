@@ -28,9 +28,21 @@ Search by title, project link or the first few characters of the project ID. Sor
 
 For a site mounted at `/patchpad`, bookmark `/patchpad/projects`. **All projects** shows the entire database by default, including older work. The four recent shortcuts in the project menu are specific to this browser. Use **Refresh projects** to see new work while the library is open.
 
-**Everyone with access to the app can discover and edit every project**, including its notes and recordings. On a public site this includes anyone who visits. Use the site’s existing sign-in or `PATCHPAD_PASSWORD` to control who can enter.
+**Everyone with access to the app can discover, edit and delete every project**, including its notes and recordings. On a public site this includes anyone who visits. Use the site’s existing sign-in or `PATCHPAD_PASSWORD` to control who can enter.
 
 Leave `PATCHPAD_LIBRARY_PASSWORD` unset for sharing. Setting it opts into a restricted library where each browser initially sees only the projects it has created or opened. **Unlock all projects** then requires that separate password. Known project links still grant edit access.
+
+## Delete a project
+
+Anyone who can edit a project can delete it. To keep a backup, open it and choose **Download project** first.
+
+1. Open **All projects** and click the trash icon beside the project. For the board you have open, you can also click its name and choose **Delete project**.
+2. Check the title and the first eight characters of the project ID against the link. Choose **Cancel** or press **Escape** to go back.
+3. Confirm with **Delete project**. This permanently removes the board and its recordings for everyone, including unused takes. Its link stops working. If it was open, you return to the library. Other projects, duplicates and backups stay intact.
+
+If someone saves a newer version before you confirm, Patchpad stops the deletion. Refresh the list or reload the project and review the changes. If someone deletes a board while you are editing it, **Save a copy** lets you keep the work in the open tab at a new address. Deleted audio files are unavailable for that copy.
+
+When you delete the last project remembered by this browser, returning to the Patchpad home page opens the library. Choose **New project** when you’re ready to start another board.
 
 ## Play a component or the whole board
 
@@ -63,6 +75,14 @@ Use **Send MIDI clock** in the Clock menu to sync an external device to Patchpad
 Drag a module by its header. Drag the background to pan, scroll to zoom, and use the fit button to bring everything back into view. Use the pencil to draw directly on the board. On a small screen the default stack scrolls vertically. Switch to **Free canvas** to reposition modules, draw and zoom.
 
 Drag the gold socket on a note to a module to attach it. The note follows when you move that module. Reposition the note independently by dragging its own header. Click the dotted cable or choose **Detach** from the note menu to separate them. On a touch screen, tap a gold or blue output, scroll to an outlined module, and tap it to connect.
+
+## Add and name recorder tracks
+
+Each recorder starts with four tracks. Use **Add track** in its header to add one empty track at a time, up to eight. Each new track has its own input, record arm, mute, solo and volume. Wait for a take or audio import to finish before adding tracks.
+
+Double-click a track name or tap the name and choose **Rename track**. Enter up to 48 characters and press **Enter** or **Rename**. The title stays with the track when you change inputs, record, import audio or clear a clip. Individual MIDI and WAV downloads use that title. Clear the field and select **Rename** to restore the automatic name.
+
+To undo an addition or title change, choose **Undo**. The recorder’s **⋯** menu also offers **Remove last track** when the last track is above four and has no input or clip. Existing four-track projects open as before.
 
 ## Extend a drum loop
 
@@ -176,9 +196,9 @@ For a dedicated subdomain, omit `PATCHPAD_PATH` and proxy the entire site. A new
 
 ### Access and storage
 
-- A project URL is an edit link. Anyone with access to the server and the link can read the notes, download recordings and change the project. There are no individual accounts, read-only links or simultaneous live collaboration. When two editors save different versions the second editor can save a separate copy.
-- For a personal website, set a shared password over HTTPS or put the app behind your own sign-in. With the default shared library and no sign-in, the public can open and edit all saved boards, create projects and upload audio. If you open it to the public, put storage quotas and request limits at the hosting layer.
-- Keep the database outside the web root. Monitor disk usage. Uploaded audio stays in the database after a clip is cleared to support undo. There is no automatic expiration or garbage collection.
+- A project URL is an edit link. Anyone with access to the server and the link can read the notes, download recordings and change or delete the project. There are no individual accounts, read-only links or simultaneous live collaboration. When two editors save different versions the second editor can save a separate copy.
+- For a personal website, set a shared password over HTTPS or put the app behind your own sign-in. With the default shared library and no sign-in, the public can open, edit and delete all saved boards, create projects and upload audio. If you open it to the public, put storage quotas and request limits at the hosting layer.
+- Keep the database outside the web root. Monitor disk usage. Uploaded audio stays in the database after a clip is cleared to support undo. Deleting a project removes its stored audio. Projects never expire automatically.
 - The recent list and recovery drafts use browser storage. The server holds the saved board. Check the cloud status before leaving. Keep the tab in the foreground while recording.
 
 ## Transfer or back up your music

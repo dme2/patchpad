@@ -137,6 +137,7 @@ dialog.audio-devices {
 }
 .audio-devices p {
   margin: 9px 0 0;
+  overflow-wrap: anywhere;
   font-size: 12px;
   line-height: 1.5;
   color: #63636d;

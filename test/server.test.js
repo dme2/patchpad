@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { createApp } from '../server.js'
-import { newProject, resizeDrumLoop } from '../shared/model.ts'
+import { emptyTrack, newProject, resizeDrumLoop, resizeRecorder } from '../shared/model.ts'
 import { encodeWave } from '../src/audio/codec.ts'
 
 async function site(options = {}) {
@@ -55,6 +55,8 @@ test('project, URL, wiring, and binary audio survive a complete restart', async 
   assert.ok(Number.isSafeInteger(original.created))
   const drums = doc.project.modules[1]
   for (let i = 0; i < 3; i++) doc.project = resizeDrumLoop(doc.project, drums.id, 1)
+  const recorderId = doc.project.modules[2].id
+  for (let i = 0; i < 4; i++) doc.project = resizeRecorder(doc.project, recorderId, 1)
   doc.project.modules[1].pattern[3][191] = true
   const bytes = fixture()
   const response = await first.wav(doc.id, bytes)
@@ -62,7 +64,8 @@ test('project, URL, wiring, and binary audio survive a complete restart', async 
   const { asset } = await response.json()
   doc.project.title = 'On disk'
   doc.project.modules[3].text = 'After restart'
-  doc.project.modules[2].tracks[3].clip = {
+  doc.project.modules[2].tracks[7].title = 'Room mic'
+  doc.project.modules[2].tracks[7].clip = {
     kind: 'audio',
     asset,
     duration: 4 / 44100,
@@ -127,6 +130,73 @@ test('clips are project-scoped and duplication copies only referenced audio', as
   assert.equal((await s.response('/api/projects')).status, 404)
 })
 
+test('deleting a project removes its saved and unused takes without affecting a duplicate', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'patchpad-delete-'))
+  const file = join(dir, 'boards.sqlite')
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const s = await site({ file })
+  const doc = await s.create()
+  const path = '/' + doc.id
+  const bytes = fixture()
+  const { asset } = await (await s.wav(doc.id, bytes)).json()
+  const { asset: unused } = await (await s.wav(doc.id, bytes)).json()
+  doc.project.modules[2].tracks[3].clip = { kind: 'audio', title: 'Take', asset, duration: 1, peaks: [0.3] }
+  const { revision } = await (await s.send(path, doc, 'PUT')).json()
+  const copy = await s.create({ from: doc.id, project: doc.project })
+  const result = await s.send(path, { revision }, 'DELETE', { 'x-forwarded-proto': 'https' })
+  assert.equal(result.status, 200)
+  assert.deepEqual(await result.json(), { id: doc.id })
+  assert.equal((await s.send(path, { revision }, 'DELETE')).status, 404)
+  assert.equal((await s.send(path, { ...doc, revision }, 'PUT')).status, 404)
+  assert.equal((await s.wav(doc.id, bytes)).status, 404)
+  await s.close()
+
+  const check = new DatabaseSync(file, { readOnly: true })
+  assert.deepEqual(
+    check
+      .prepare('SELECT project FROM audio')
+      .all()
+      .map((row) => row.project),
+    [copy.id],
+  )
+  assert.deepEqual(check.prepare('PRAGMA foreign_key_check').all(), [])
+  check.close()
+  const restarted = await site({ file })
+  t.after(restarted.close)
+  const { projects } = await (await restarted.list([doc.id])).json()
+  assert.deepEqual(
+    projects.map((p) => p.id),
+    [copy.id],
+  )
+  for (const suffix of ['', '/audio/' + asset, '/audio/' + unused])
+    assert.equal((await restarted.response('/api/projects' + path + suffix)).status, 404)
+  assert.deepEqual(await restarted.read(copy.id), copy)
+  const wav = await restarted.response('/api/projects/' + copy.id + '/audio/' + asset)
+  assert.deepEqual(Buffer.from(await wav.arrayBuffer()), Buffer.from(bytes))
+})
+
+test('deletion requires the exact project path and current revision and rejects cross-site requests', async (t) => {
+  const s = await site({ libraryPassword: 'discovery only' })
+  t.after(s.close)
+  const doc = await s.create()
+  const path = '/' + doc.id
+  for (const bad of ['', '/list', '/invalid', path + '/audio', path + '/audio/' + crypto.randomUUID()])
+    assert.equal((await s.send(bad, { revision: 1 }, 'DELETE')).status, 404)
+  for (const revision of [undefined, 0, '1', -1, 1.5, true, null])
+    assert.equal((await s.send(path, { revision }, 'DELETE')).status, 400)
+  assert.equal((await s.send(path, doc, 'DELETE', { 'sec-fetch-site': 'cross-site' })).status, 403)
+  assert.deepEqual(await s.read(doc.id), doc)
+  const [original] = (await (await s.list([doc.id])).json()).projects
+  doc.project.title = 'Newer title'
+  assert.equal((await s.send(path, doc, 'PUT')).status, 200)
+  assert.equal((await s.send(path, { revision: original.revision }, 'DELETE')).status, 409)
+  assert.equal((await s.read(doc.id)).project.title, 'Newer title')
+  // The library password only affects discovery. Anyone with this edit link may delete.
+  const [latest] = (await (await s.list([doc.id])).json()).projects
+  assert.equal((await s.send(path, { revision: latest.revision }, 'DELETE')).status, 200)
+  assert.deepEqual((await (await s.list([doc.id])).json()).projects, [])
+})
+
 test('the library lists every committed project including repeated titles and omits private content', async (t) => {
   const s = await site()
   t.after(s.close)
@@ -148,6 +218,7 @@ test('the library lists every committed project including repeated titles and om
   )
   assert.deepEqual(projects[0], {
     id: doc.id,
+    revision: 2,
     title: 'New name',
     created: projects[0].created,
     modified: projects[0].modified,
@@ -240,7 +311,10 @@ test('invalid input, broken cables, and out-of-range settings cannot corrupt a s
   for (const alter of [
     (p) => (p.modules[2].tracks[0].source = 'missing'),
     (p) => (p.modules[2].tracks[3].source = p.modules[3].id),
-    (p) => p.modules[2].tracks.push(p.modules[2].tracks[0]),
+    (p) => p.modules[2].tracks.push(...Array.from({ length: 5 }, emptyTrack)),
+    (p) => p.modules[2].tracks.pop(),
+    (p) => (p.modules[2].tracks[0].title = 'x'.repeat(49)),
+    (p) => (p.modules[2].tracks[0].title = '   '),
     (p) => (p.modules[1].id = p.modules[0].id),
     (p) => (p.tempo = 0),
     (p) => (p.modules[0].patch.attack = 99),
@@ -281,4 +355,6 @@ test('optional password restricts both project reads and writes', async (t) => {
     (await (await s.list([], { ...proxy, ...headers })).json()).projects.map((p) => p.id),
     [id],
   )
+  assert.equal((await s.send('/' + id, { revision: 1 }, 'DELETE')).status, 401)
+  assert.equal((await s.send('/' + id, { revision: 1 }, 'DELETE', headers)).status, 200)
 })

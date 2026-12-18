@@ -139,7 +139,7 @@ async function listProjects(db, req, res, libraryPassword) {
   const rows = db
     .prepare(
       `
-    SELECT id, created, modified, json_extract(project, '$.title') AS title,
+    SELECT id, revision, created, modified, json_extract(project, '$.title') AS title,
       json_extract(project, '$.tempo') AS tempo,
       (SELECT json_group_array(json_extract(value, '$.kind'))
        FROM json_each(p.project, '$.modules')) AS kinds
@@ -192,13 +192,29 @@ async function api(db, req, res, path, libraryPassword) {
     return reply(res, 201, { id: key, project, revision: 1 })
   }
   if (!id || !uuid.test(id)) missing()
+  const missingProject = () =>
+    reply(res, 404, { code: 'project_missing', error: 'This project no longer exists.' })
+  const exists = () => db.prepare('SELECT 1 FROM projects WHERE id=?').get(id)
+  if (req.method === 'DELETE' && section === undefined) {
+    const { revision } = await read(req)
+    if (!Number.isSafeInteger(revision) || revision < 1)
+      throw new RequestError(400, 'A project revision is required.')
+    // Check and delete in one statement. The foreign key also removes unused takes.
+    const deleted = db.prepare('DELETE FROM projects WHERE id=? AND revision=?').run(id, revision)
+    if (!deleted.changes) {
+      if (!exists()) return missingProject()
+      throw new RequestError(409, 'This project changed. Review the latest version before deleting it.')
+    }
+    return reply(res, 200, { id })
+  }
   const row = db.prepare('SELECT revision, project FROM projects WHERE id=?').get(id)
-  if (!row) missing()
+  if (!row) return missingProject()
   if (!section && asset === undefined) {
     if (req.method === 'GET')
       return reply(res, 200, { id, revision: row.revision, project: JSON.parse(row.project) })
     if (req.method === 'PUT') {
       const body = await read(req)
+      if (!exists()) return missingProject()
       const project = validateProject(body.project)
       for (const audio of allAudio(project)) {
         if (!db.prepare('SELECT 1 FROM audio WHERE project=? AND id=?').get(id, audio)) missing()
@@ -220,7 +236,11 @@ async function api(db, req, res, path, libraryPassword) {
       const data = await read(req, true)
       if (!validWave(data)) throw new RequestError(422, 'Unsupported WAV recording.')
       const key = randomUUID()
-      db.prepare('INSERT INTO audio VALUES (?,?,?,?)').run(id, key, data, Date.now())
+      // The project can disappear while an upload is in flight.
+      const uploaded = db
+        .prepare('INSERT INTO audio SELECT id, ?, ?, ? FROM projects WHERE id=?')
+        .run(key, data, Date.now(), id)
+      if (!uploaded.changes) return missingProject()
       return reply(res, 201, { asset: key })
     }
     if (req.method === 'GET' && uuid.test(asset)) {

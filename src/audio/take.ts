@@ -48,7 +48,7 @@ export class Take {
       const original = this.project.modules.find((m) => m.id === recorder.id)
       if (original?.kind !== 'recorder') return current
       const track = original.tracks[i]
-      if (!track.armed || !track.source || track.source !== current.source) return current
+      if (!track?.armed || !track.source || track.source !== current.source) return current
       if (track.source === 'mic' && mic) {
         changed = true
         return { ...current, clip: mic }

@@ -1,6 +1,6 @@
 # Patchpad
 
-A patchable music whiteboard. Drag a synth, drum machine, tab editor, four-track recorder, clock or notepad onto the canvas. Connect modules with cables, record notes and audio, and reopen a project from its own URL.
+A patchable music whiteboard. Drag a synth, drum machine, tab editor, recorder, clock or notepad onto the canvas. Connect modules with cables, record notes and audio on up to eight tracks per recorder, and reopen a project from its own URL.
 
 **[Deployment notes](DEPLOYMENT.md)** cover hosting on an existing website, preserving project links and recordings, testing a release and rolling it back.
 
@@ -17,7 +17,9 @@ Open [http://127.0.0.1:3210](http://127.0.0.1:3210/). The development server run
 
 Click **All projects** beside the project name or bookmark the [project library](http://127.0.0.1:3210/projects). On narrow screens, use the folder icon. Search by name or project link, sort by date or name, and copy links from the list. For more than 50 results, **Show all** displays them in a single list.
 
-**The library is shared by default.** Anyone who can access Patchpad can find and edit every board in the same database. For a hosted site, update the Node server and frontend together, keep the existing database and leave `PATCHPAD_LIBRARY_PASSWORD` unset. See [website library settings](HOSTING.md#shared-website-library) for access options.
+**The library is shared by default.** Anyone who can access Patchpad can find, edit and delete every board in the same database. For a hosted site, update the Node server and frontend together, keep the existing database and leave `PATCHPAD_LIBRARY_PASSWORD` unset. See [website library settings](HOSTING.md#shared-website-library) for access options.
+
+To [delete a project](HOSTING.md#delete-a-project), click the trash icon in **All projects** or choose **Delete project** from the project name menu. Check the name and short ID before confirming. Deletion permanently removes that project and its recordings for everyone.
 
 To start from source in production mode, run
 
@@ -58,6 +60,8 @@ Use **Play** in a drum machine, tab editor or recorder header to hear that compo
 | Show help | ? |
 
 Turn on **1234** beside the metronome for a [one-bar count-in](HOSTING.md#make-a-first-recording). Press **Record** or **R** to hear four clicks before the take. **Stop** cancels the count. This browser remembers the setting.
+
+Each recorder starts with four tracks. Choose **Add track** to [expand to eight and title individual tracks](HOSTING.md#add-and-name-recorder-tracks). Double-click a track name or use **Rename track** in its menu. Clear the title to restore the automatic name.
 
 In the **Drum Machine**, choose **Make 4 bars** to edit four copies of your beat independently. **+4 bars** repeats the last four bars to [extend the drum loop](HOSTING.md#extend-a-drum-loop) up to 32 bars.
 

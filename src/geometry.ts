@@ -1,8 +1,8 @@
 import {
   clamp,
   isSource,
+  moduleSize,
   portLocation,
-  SIZES,
   type AuxInput,
   type BoardModule,
   type Point,
@@ -28,8 +28,9 @@ export function fit(modules: BoardModule[], area: Extent, strokes: Stroke[] = []
     maxY = Math.max(y, maxY)
   }
   for (const m of modules) {
+    const { w, h } = moduleSize(m)
     include(m.x, m.y)
-    include(m.x + SIZES[m.kind].w, m.y + SIZES[m.kind].h)
+    include(m.x + w, m.y + h)
   }
   for (const line of strokes) for (const [x, y] of line.points) include(x, y)
   if (!Number.isFinite(minX))
@@ -119,10 +120,10 @@ export function patchCable(
     b = portLocation(recorder, input)
   const track = typeof input === 'number' ? input : input === 'clock' ? 1 : 0
   const middle = modules.filter(
-    (m) => m.id !== source.id && m.id !== recorder.id && m.x > a.x && m.x + SIZES[m.kind].w < b.x,
+    (m) => m.id !== source.id && m.id !== recorder.id && m.x > a.x && m.x + moduleSize(m).w < b.x,
   )
   const blocked = middle.some(
-    (m) => m.y < Math.max(a.y, b.y) + 12 && m.y + SIZES[m.kind].h > Math.min(a.y, b.y) - 12,
+    (m) => m.y < Math.max(a.y, b.y) + 12 && m.y + moduleSize(m).h > Math.min(a.y, b.y) - 12,
   )
   if (b.x - a.x >= 20 && !blocked) return cable(a, b)
 
@@ -130,17 +131,17 @@ export function patchCable(
   const x1 = a.x + reach,
     x2 = b.x - reach
   const sign = Math.sign(x2 - x1) || 1
-  const bound = modules.filter((m) => m.x < Math.max(x1, x2) && m.x + SIZES[m.kind].w > Math.min(x1, x2))
+  const bound = modules.filter((m) => m.x < Math.max(x1, x2) && m.x + moduleSize(m).w > Math.min(x1, x2))
   const pad = 23 + track * 5
   const options = [(a.y + b.y) / 2]
-  for (const m of bound) options.push(m.y - pad, m.y + SIZES[m.kind].h + pad)
+  for (const m of bound) options.push(m.y - pad, m.y + moduleSize(m).h + pad)
   const top = Math.max(source.y, recorder.y)
-  const bottom = Math.min(source.y + SIZES[source.kind].h, recorder.y + SIZES[recorder.kind].h)
+  const bottom = Math.min(source.y + moduleSize(source).h, recorder.y + moduleSize(recorder).h)
   if (top > bottom + 14) options.unshift((top + bottom) / 2)
   const cost = (y: number) => {
     let sum = Math.abs(y - a.y) + Math.abs(y - b.y)
     for (const m of bound) {
-      if (y > m.y - 10 && y < m.y + SIZES[m.kind].h + 10) sum += 5000
+      if (y > m.y - 10 && y < m.y + moduleSize(m).h + 10) sum += 5000
     }
     return sum
   }
@@ -198,20 +199,21 @@ export function patchCable(
 
 export function portAt(p: Project, port: Port): Point | undefined {
   const m = p.modules.find((m) => m.id === port.module)
+  if (port.track !== undefined && (m?.kind !== 'recorder' || !m.tracks[port.track])) return
   if (m) return portLocation(m, port.aux ?? port.track)
 }
 export function positionFor(modules: BoardModule[], m: BoardModule, view: View, area: Extent) {
   const center = toWorld(view, { x: area.w / 2, y: (area.h - 65) / 2 })
-  const { w, h } = SIZES[m.kind]
+  const { w, h } = moduleSize(m)
   const start = { x: Math.round(center.x - w / 2), y: Math.round(center.y - h / 2) }
   const gap = 38
   const available = (p: Point) =>
     !modules.some(
       (o) =>
         p.x + w + gap > o.x &&
-        p.x < o.x + SIZES[o.kind].w + gap &&
+        p.x < o.x + moduleSize(o).w + gap &&
         p.y + h + gap > o.y &&
-        p.y < o.y + SIZES[o.kind].h + gap,
+        p.y < o.y + moduleSize(o).h + gap,
     )
   if (available(start)) return start
   const sources = modules.filter(isSource)
@@ -220,32 +222,32 @@ export function positionFor(modules: BoardModule[], m: BoardModule, view: View, 
   if (m.kind === 'clock' && sources.length) {
     const left = Math.min(...sources.map((o) => o.x))
     const top = Math.min(...sources.map((o) => o.y))
-    const bottom = Math.max(...sources.map((o) => o.y + SIZES[o.kind].h))
+    const bottom = Math.max(...sources.map((o) => o.y + moduleSize(o).h))
     preferred.push({ x: left - 128 - w, y: Math.round((top + bottom - h) / 2) })
   }
   if (m.kind === 'recorder' && sources.length) {
     preferred.push({
-      x: Math.max(...sources.map((o) => o.x + SIZES[o.kind].w)) + 164,
+      x: Math.max(...sources.map((o) => o.x + moduleSize(o).w)) + 164,
       y: Math.min(...sources.map((o) => o.y)) + 46,
     })
   }
   if (isSource(m)) {
     if (!sources.length && recorder) preferred.push({ x: recorder.x - 164 - w, y: recorder.y - 46 })
     for (const source of sources) {
-      const x = source.x + SIZES[source.kind].w - w
+      const x = source.x + moduleSize(source).w - w
       const above = { x, y: source.y - h - 44 }
-      const below = { x, y: source.y + SIZES[source.kind].h + 44 }
+      const below = { x, y: source.y + moduleSize(source).h + 44 }
       preferred.push(...(m.kind === 'synth' ? [above, below] : [below, above]))
     }
   }
   if (m.kind === 'note' && recorder)
-    preferred.push({ x: recorder.x + 68, y: recorder.y + SIZES.recorder.h + 44 })
+    preferred.push({ x: recorder.x + 68, y: recorder.y + moduleSize(recorder).h + 44 })
   const preferredSpot = preferred.find(available)
   // A wide canvas often has more room beside an existing instrument stack.
   if (m.kind === 'tab' && sources.length >= 2) {
     const left = Math.min(...sources.map((o) => o.x))
     const top = Math.min(...sources.map((o) => o.y))
-    const bottom = Math.max(...sources.map((o) => o.y + SIZES[o.kind].h))
+    const bottom = Math.max(...sources.map((o) => o.y + moduleSize(o).h))
     const side = { x: left - w - 80, y: Math.round((top + bottom - h) / 2) }
     const scale = (pt: Point) => fit([...modules, { ...m, ...pt }], area).zoom
     if (available(side) && (!preferredSpot || scale(side) > scale(preferredSpot))) return side
@@ -253,9 +255,9 @@ export function positionFor(modules: BoardModule[], m: BoardModule, view: View, 
   if (preferredSpot) return preferredSpot
   const candidates = modules
     .flatMap((o) => [
-      { x: o.x + SIZES[o.kind].w + gap, y: o.y },
+      { x: o.x + moduleSize(o).w + gap, y: o.y },
       { x: o.x - w - gap, y: o.y },
-      { x: o.x, y: o.y + SIZES[o.kind].h + gap },
+      { x: o.x, y: o.y + moduleSize(o).h + gap },
       { x: o.x, y: o.y - h - gap },
     ])
     .filter(available)

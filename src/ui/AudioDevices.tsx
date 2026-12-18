@@ -85,7 +85,12 @@ function InputMeter({ mic }: { mic?: Microphone }) {
 }
 
 export function AudioDevicesDialog({ port, close }: { port?: Port; close: () => void }) {
-  const { engine, edit } = useStudio()
+  const { engine, edit, project } = useStudio()
+  const recorder = port && project.modules.find((m) => m.id === port.module)
+  const title =
+    recorder?.kind === 'recorder' && port?.track !== undefined
+      ? recorder.tracks[port.track]?.title
+      : undefined
   const { input, output, mode } = useAudioSettings()
   const [list, setList] = useState<MediaDeviceInfo[]>([])
   const [listing, setListing] = useState(true)
@@ -343,7 +348,7 @@ export function AudioDevicesDialog({ port, close }: { port?: Port; close: () => 
       </section>
       <p className="device-note">
         {port
-          ? 'This will arm track ' + (port.track! + 1) + '. '
+          ? 'This will arm track ' + (port.track! + 1) + (title ? ' (“' + title + '”)' : '') + '. '
           : 'To record, select this input in a track menu. '}
         All projects in this browser use these settings.
       </p>

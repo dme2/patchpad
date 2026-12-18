@@ -10,14 +10,14 @@ const row = 18
 const ruler = 25
 const keys = Array.from({ length: 128 }, (_, i) => 127 - i)
 const toGrid = (beat: number, grid: number) => Math.round(beat / grid) * grid
-type Settings = { port: Port; initial: MidiNote[]; patch: Patch; close: () => void }
+type Settings = { port: Port; title?: string; initial: MidiNote[]; patch: Patch; close: () => void }
 
 function RollPlayhead({ width }: { width: number }) {
   const engine = useEngine()
   return <div className="edit-playhead" style={{ left: engine.beat * width }} />
 }
 
-export function PianoRoll({ port, initial, patch, close }: Settings) {
+export function PianoRoll({ port, title, initial, patch, close }: Settings) {
   const { project, track } = useStudio()
   const engine = useMode()
   const ref = useRef<HTMLDialogElement>(null)
@@ -198,7 +198,7 @@ export function PianoRoll({ port, initial, patch, close }: Settings) {
       <div className="modal-title">
         <h2>
           <Piano size={20} />
-          Piano roll <span>Track {port.track! + 1}</span>
+          Piano roll <span title={title}>{title ?? 'Track ' + (port.track! + 1)}</span>
         </h2>
         <IconButton label="Close piano roll" onClick={close}>
           <X size={19} />

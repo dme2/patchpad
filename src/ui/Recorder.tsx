@@ -1,4 +1,4 @@
-import { useMemo, useState, useSyncExternalStore } from 'react'
+import { useMemo, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import {
   ArrowDownToLine,
   ChevronDown,
@@ -6,6 +6,8 @@ import {
   FileAudio,
   Headphones,
   Mic,
+  Minus,
+  Pencil,
   Piano,
   Plus,
   Repeat2,
@@ -16,13 +18,18 @@ import {
 } from 'lucide-react'
 import {
   BAR_OPTIONS,
+  canTrimRecorder,
   COLORS,
   drumHits,
   clockRate,
   findSource,
   isSource,
+  MAX_TRACKS,
+  MAX_TRACK_TITLE,
   playsPattern,
+  resizeRecorder,
   setInput,
+  TRACK_HEIGHT,
   type DrumHit,
   type Drums,
   type MidiNote,
@@ -39,6 +46,7 @@ import {
   IconButton,
   Item,
   Level,
+  NameDialog,
   Pop,
   useAudioSettings,
   useEngine,
@@ -123,13 +131,14 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
   const inputName = input.id ? input.label : 'Microphone'
   const engine = useMode()
   const [editing, setEditing] = useState(false)
+  const [renaming, setRenaming] = useState(false)
   const t = r.tracks[i]
   const port: Port = { module: r.id, track: i }
   const source = findSource(project, t.source)
   const mic = t.source === 'mic'
   const { clip } = t
   const synth = clip?.kind === 'synth'
-  const name = source
+  const automatic = source
     ? source.name === 'Drum Machine'
       ? 'Drums'
       : source.name
@@ -142,6 +151,7 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
           : clip?.kind === 'drums'
             ? 'Drums'
             : 'Track ' + (i + 1)
+  const name = t.title ?? automatic
   const drum = source?.kind === 'drums' ? source : undefined
   const tab = source?.kind === 'tab' ? source : undefined
   const preview = playsPattern(t, source, engine.recording)
@@ -167,6 +177,16 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
           onChange={(volume) => change({ volume }, r.id + i + 'volume')}
         />
       </div>
+      {t.title && <div className="track-menu-title">{t.title}</div>}
+      <Item
+        icon={<Pencil />}
+        onClick={() => {
+          close()
+          setRenaming(true)
+        }}
+      >
+        Rename track
+      </Item>
       <div className="rule" />
       {drum && clip?.kind === 'drums' && (
         <>
@@ -270,7 +290,7 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
           icon={<ArrowDownToLine />}
           onClick={() => {
             download(
-              name + '.mid',
+              name.replace(/\.mid$/i, '') + '.mid',
               encodeMidi(project.tempo, notes ?? [], hits ?? [], hits ? project.bars * 4 : 0),
               'audio/midi',
             )
@@ -286,7 +306,8 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
           onClick={async () => {
             close()
             try {
-              download(clip.title + '.wav', await engine.session.audio(clip.asset), 'audio/wav')
+              const filename = (t.title ?? clip.title).replace(/\.wav$/i, '') + '.wav'
+              download(filename, await engine.session.audio(clip.asset), 'audio/wav')
             } catch (e) {
               toast((e as Error).message)
             }
@@ -313,10 +334,26 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
   const fillName = 'Track ' + (i + 1)
   const isRecording = engine.recording && t.armed && !!t.source
   return (
-    <div className={'track-line' + (t.mute ? ' muted' : '') + (isRecording ? ' recording' : '')}>
+    <div
+      className={'track-line' + (t.mute ? ' muted' : '') + (isRecording ? ' recording' : '')}
+      role="group"
+      aria-label={t.title ? fillName + ' · ' + t.title : fillName}
+    >
+      {renaming && (
+        <NameDialog
+          title={'Rename track ' + (i + 1)}
+          label="Track title"
+          initial={t.title ?? ''}
+          automatic={automatic}
+          maxLength={MAX_TRACK_TITLE}
+          save={(title) => change({ title: title || undefined })}
+          close={() => setRenaming(false)}
+        />
+      )}
       {editing && patch && (
         <PianoRoll
           port={port}
+          title={t.title}
           initial={synth ? clip.notes : []}
           patch={patch}
           close={() => setEditing(false)}
@@ -328,8 +365,10 @@ function TrackLine({ recorder: r, index: i }: { recorder: RecorderModule; index:
         <div className="track-controls">
           <Pop
             label={fillName + ' settings'}
-            align="left"
-            className={'track-title' + (!source && !mic && !clip ? ' empty' : '')}
+            title={name + ' · Double-click to rename'}
+            onDoubleClick={() => setRenaming(true)}
+            align="side"
+            className={'track-title' + (!t.title && !source && !mic && !clip ? ' empty' : '')}
             content={menu}
             panelClass="input-menu"
           >
@@ -449,6 +488,7 @@ function Ruler({ id }: { id: string }) {
 export function Recorder({ m }: { m: RecorderModule }) {
   const { project, edit } = useStudio()
   const engine = useMode()
+  const full = m.tracks.length >= MAX_TRACKS
   return (
     <ModuleShell
       module={m}
@@ -472,10 +512,31 @@ export function Recorder({ m }: { m: RecorderModule }) {
           >
             <Repeat2 size={17} strokeWidth={2.2} />
           </IconButton>
+          <button
+            type="button"
+            className="add-track"
+            disabled={engine.locked || full}
+            title={full ? 'Maximum of ' + MAX_TRACKS + ' tracks' : 'Add track ' + (m.tracks.length + 1)}
+            onClick={() => edit((p) => resizeRecorder(p, m.id, 1))}
+          >
+            <Plus size={14} /> Add track
+          </button>
         </>
       }
       menu={(close) => (
         <>
+          {canTrimRecorder(m) && (
+            <Item
+              icon={<Minus />}
+              disabled={engine.locked}
+              onClick={() => {
+                edit((p) => resizeRecorder(p, m.id, -1))
+                close()
+              }}
+            >
+              Remove last track
+            </Item>
+          )}
           <Item
             icon={<FileAudio />}
             disabled={engine.locked || engine.exporting}
@@ -490,7 +551,10 @@ export function Recorder({ m }: { m: RecorderModule }) {
         </>
       )}
     >
-      <div className="timeline">
+      <div
+        className="timeline"
+        style={{ '--track-height': TRACK_HEIGHT + 'px', '--track-count': m.tracks.length } as CSSProperties}
+      >
         <Ruler id={m.id} />
         {m.tracks.map((_, i) => (
           <TrackLine key={i} index={i} recorder={m} />

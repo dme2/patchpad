@@ -28,11 +28,11 @@ Extract the ZIP and use the inner `Patchpad/` directory as the working directory
 | `PATCHPAD_PASSWORD` | Set privately | Choose a unique password in the host's secret settings or use an existing sign-in gate covering the entire app and API. |
 | `PATCHPAD_LIBRARY_PASSWORD` | Leave unset for sharing | Set only if you want a separate password to discover projects the browser has never opened. |
 
-**A project URL grants edit access.** Anyone who can reach the app and has the link can read its notes, download audio and change the project. With no access gate, visitors can also create projects and upload audio. There are no individual accounts or view-only links. The built-in password uses [HTTP Basic authentication](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication#security_of_basic_authentication) and accepts any username. Use HTTPS and keep secrets out of URLs, source control and the web root.
+**A project URL grants edit access.** Anyone who can reach the app and has the link can read its notes, download audio and change or delete the project. With no access gate, visitors can also create projects and upload audio. There are no individual accounts or view-only links. The built-in password uses [HTTP Basic authentication](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Authentication#security_of_basic_authentication) and accepts any username. Use HTTPS and keep secrets out of URLs, source control and the web root.
 
 ### Shared project library
 
-**After this update everyone admitted to Patchpad can find and edit all projects, including existing ones.** If the website has no sign-in, this includes the public. Leave `PATCHPAD_LIBRARY_PASSWORD` unset for this behavior. The site sign-in and `PATCHPAD_PASSWORD` still control access to the whole application.
+**Everyone admitted to Patchpad can find, edit and permanently delete all projects, including existing ones.** If the website has no sign-in, this includes the public. Leave `PATCHPAD_LIBRARY_PASSWORD` unset for this behavior. The site sign-in and `PATCHPAD_PASSWORD` still control access to the whole application.
 
 Deploy the updated **Node server** and its matching `dist/` folder together. Keep the same `PATCHPAD_PATH`, database and volume. If your database is inside the old installation, point `PATCHPAD_DB` to its existing absolute filename before switching releases. Restart the service. There is no data import or schema change for this update.
 
@@ -159,6 +159,14 @@ Keep a protected copy off the server. Test recovery by starting a separate insta
 
 ## 6. Update or roll back
 
+**Project deletion.** Back up the database before updating. Deploy `server.mjs` and the matching `dist/` together, keep the same database and restart Node. No migration or new setting is required. Make sure the proxy forwards `DELETE` requests with JSON bodies to `/patchpad/api/projects/<id>` for a site mounted at `/patchpad`. The library password only controls discovery. Every editor can delete a project and all its recordings for everyone. Rolling back the app alone cannot restore a deleted project.
+
+To verify deletion, create a temporary project with a unique name and copy its link. In **All projects**, click its trash icon, check the project name and short ID, then choose **Delete project**. Refresh the library and open the copied link. The project should be absent from the list and the link should say the project no longer exists.
+
+**Eight-track recorder update.** Deploy `server.mjs` and `dist/` together, keep your existing `PATCHPAD_DB` and restart Node. No database migration is needed. Refresh open browser tabs after saving. The previous version expects exactly four tracks and cannot retain custom track titles. Before rolling back, keep a backup of any projects edited with this release.
+
+To check the update, open a test project, select **Add track** four times and use **Rename track** on track eight. Wait for **Saved** and reload the project. All eight tracks and the custom title should still be there.
+
 - **Update.** Wait for saves, take a snapshot and extract the new ZIP to a fresh directory such as `/opt/patchpad/v2`. Change the service's `WorkingDirectory` and the path used by the backup command. Keep the same environment file and persistent volume. Run `sudo systemctl daemon-reload`, then `sudo systemctl restart patchpad`. Repeat step 4.
 - **Roll back.** Point the service back to the previous release and repeat the reload and restart. If the old release cannot use the current database, preserve it and its sidecar files, then follow step 5 with a copy of the pre-update snapshot. Changes made after that snapshot will be absent from the restored copy.
 
@@ -172,3 +180,4 @@ Keep a protected copy off the server. Test recovery by starting a separate insta
 | A new demo appears after deployment | Open a known project URL. If that fails, verify the database filename and mounted volume before creating or restoring data. |
 | Only recently opened projects appear | Verify the new Node server is running and `PATCHPAD_LIBRARY_PASSWORD` is unset. Use **All projects** in the toolbar. The project menu shows just four shortcuts. |
 | 409 while saving | Another tab saved a newer revision. Choose **Save a copy** to preserve the edits in the current tab. |
+| 409 while deleting | Another editor saved a newer version. Review that version before deciding whether to delete it. |

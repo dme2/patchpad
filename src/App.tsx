@@ -11,13 +11,15 @@ import { Check, LoaderCircle, Plus } from 'lucide-react'
 import {
   clamp,
   createModule,
+  DEFAULT_TRACKS,
   findSource,
   mapTracks,
   MAX_MODULES,
+  moduleSize,
   NAMES,
   removeModule,
-  SIZES,
   uid,
+  uniqueModuleName,
   type BoardModule,
   type Kind,
   type Point,
@@ -41,6 +43,7 @@ import { ClockCard, NoteCard } from './ui/Extras'
 import { Dock, Header, Help, RenameDialog } from './ui/Chrome'
 import { AudioDevicesDialog } from './ui/AudioDevices'
 import { ProjectLibrary } from './ui/ProjectLibrary'
+import { DeleteProjectDialog, type DeleteTarget } from './ui/DeleteProjectDialog'
 
 function renderModule(m: BoardModule) {
   switch (m.kind) {
@@ -59,7 +62,9 @@ function renderModule(m: BoardModule) {
   }
 }
 type DialogState =
-  { type: 'help' | 'rename' | 'save' | 'link' | 'projects'; id?: string } | { type: 'audio'; port?: Port }
+  | { type: 'help' | 'rename' | 'save' | 'link' | 'projects'; id?: string }
+  | { type: 'audio'; port?: Port }
+  | { type: 'delete'; project: DeleteTarget }
 type Surface = { w: number; h: number; left: number; top: number }
 const dist = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
 function follow(
@@ -107,6 +112,10 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
   const [area, setArea] = useState<Surface>({ w: innerWidth, h: innerHeight - 68, left: 0, top: 68 })
   const [view, setView] = useState<View>(() => fit(project.modules, area, project.strokes))
   const [auto, setAuto] = useState(true)
+  const extraTracks = project.modules.reduce(
+    (sum, m) => sum + (m.kind === 'recorder' ? m.tracks.length - DEFAULT_TRACKS : 0),
+    0,
+  )
   const mobile = area.w < 760 || (area.w < 950 && innerHeight >= area.w)
   const [free, setFree] = useState(false)
   const stack = mobile && !free
@@ -169,7 +178,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
   }, [])
   useLayoutEffect(() => {
     if (auto) setView(fit(session.project.modules, area, session.project.strokes))
-  }, [area, session, auto])
+  }, [area, session, auto, extraTracks])
   useLayoutEffect(() => {
     if (!addedTab.current) return
     const field = canvas.current?.querySelector<HTMLInputElement>(
@@ -182,10 +191,10 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
     document.title = project.title + ' · Patchpad'
   }, [project.title])
   useEffect(() => {
-    if (status === 'conflict') setDialog({ type: 'save' })
+    if (status === 'conflict' || status === 'deleted') setDialog({ type: 'save' })
   }, [status])
   useEffect(() => {
-    if (wire && !project.modules.some((m) => m.id === wire.module)) cancel()
+    if (wire && !portAt(project, wire)) cancel()
   }, [project, wire])
   useEffect(() => {
     const warn = (e: BeforeUnloadEvent) => {
@@ -273,15 +282,15 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
           if (index < 0) return p
           const modules = moveWithNotes(p.modules, p.modules[index], place)
           const card = modules[index]
-          const { w, h } = SIZES[card.kind]
+          const { w, h } = moduleSize(card)
           const covered = p.modules
             .slice(index + 1)
             .some(
               (o) =>
                 card.x + w > o.x &&
-                card.x < o.x + SIZES[o.kind].w &&
+                card.x < o.x + moduleSize(o).w &&
                 card.y + h > o.y &&
-                card.y < o.y + SIZES[o.kind].h,
+                card.y < o.y + moduleSize(o).h,
             )
           if (!moved && !covered) return p
           if (covered) {
@@ -357,17 +366,14 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
       toast('This board has room for ' + MAX_MODULES + ' modules.')
       return
     }
-    const size = SIZES[m.kind]
+    const size = moduleSize(m)
     const world = at ? toWorld(view, local(area, at)) : undefined
     const place = world
       ? { x: Math.round(world.x - size.w / 2), y: Math.round(world.y - size.h / 2) }
       : positionFor(project.modules, m, view, area)
     place.x = clamp(place.x, -999999, 999999)
     place.y = clamp(place.y, -999999, 999999)
-    const names = new Set(project.modules.map((o) => o.name))
-    let name = m.name,
-      count = 2
-    while (names.has(name)) name = m.name.slice(0, 44) + ' ' + count++
+    const name = uniqueModuleName(project.modules, m.name)
     const next = { ...m, name, ...place }
     if (m.kind === 'tab') addedTab.current = m.id
     edit((p) => ({ ...p, modules: [...p.modules, next] }))
@@ -502,6 +508,15 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
         toast('Project downloaded')
         return
       }
+      if (action === 'delete') {
+        if (!(await session.flush())) setDialog({ type: 'save' })
+        else
+          setDialog({
+            type: 'delete',
+            project: { id: session.id, title: session.project.title, revision: session.revision },
+          })
+        return
+      }
       await engine.stop()
       if (action !== 'duplicate' && !(await session.flush())) {
         setDialog({ type: 'save' })
@@ -562,7 +577,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
         else if (hand || ink.settings.mode) pan(false)
         else void engine.stop()
       } else if (e.code === 'Space') {
-        if (el.closest('.module-play, .clock-controls button, .all-projects')) return
+        if (el.closest('.module-play, .clock-controls button, .all-projects, .add-track')) return
         e.preventDefault()
         engine.toggle()
       } else if (e.code === 'KeyR') engine.record()
@@ -647,13 +662,10 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
           <div className="stack">
             <StackCables width={area.w} />
             {current.modules.map((m) => {
-              const scale = Math.min(1, (area.w - 40) / SIZES[m.kind].w)
+              const { w, h } = moduleSize(m)
+              const scale = Math.min(1, (area.w - 40) / w)
               return (
-                <div
-                  className="stack-space"
-                  key={m.id}
-                  style={{ width: SIZES[m.kind].w * scale, height: SIZES[m.kind].h * scale }}
-                >
+                <div className="stack-space" key={m.id} style={{ width: w * scale, height: h * scale }}>
                   <div style={{ transform: 'scale(' + scale + ')', transformOrigin: 'top left' }}>
                     {renderModule(m)}
                   </div>
@@ -717,6 +729,9 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
       )}
       {dialog?.type === 'rename' && <RenameDialog id={dialog.id} close={close} />}
       {dialog?.type === 'help' && <Help close={close} />}
+      {dialog?.type === 'delete' && (
+        <DeleteProjectDialog current={session} project={dialog.project} close={close} />
+      )}
       {dialog?.type === 'projects' && (
         <ProjectLibrary
           current={session}
@@ -730,7 +745,7 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
       {dialog?.type === 'audio' && <AudioDevicesDialog port={dialog.port} close={close} />}
       {dialog?.type === 'link' && (
         <Modal title="Project link" close={close}>
-          <p>Anyone who can reach this server and has this link can edit the project.</p>
+          <p>Anyone who can reach this server and has this link can edit or delete the project.</p>
           <input
             className="rename"
             readOnly
@@ -748,10 +763,31 @@ export function App({ session, engine }: { session: Session; engine: Engine }) {
       )}
       {dialog?.type === 'save' && (
         <Modal
-          title={status === 'conflict' ? 'This project changed elsewhere' : 'Save project'}
+          title={
+            status === 'deleted'
+              ? 'This project was deleted'
+              : status === 'conflict'
+                ? 'This project changed elsewhere'
+                : 'Save project'
+          }
           close={close}
         >
-          {status === 'conflict' ? (
+          {status === 'deleted' ? (
+            <>
+              <p>
+                This link no longer works. You can save the work in this tab as a new project. Deleted audio
+                recordings can’t be copied.
+              </p>
+              <div className="actions">
+                <a className="secondary" href="projects">
+                  All projects
+                </a>
+                <button className="primary" disabled={busy || working} onClick={() => navigate('duplicate')}>
+                  Save a copy
+                </button>
+              </div>
+            </>
+          ) : status === 'conflict' ? (
             <>
               <p>
                 Keep your edits in a separate project or reload the version saved by the other tab. Reloading

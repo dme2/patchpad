@@ -1,4 +1,4 @@
-import { COLORS, SIZES, portLocation, type Point } from '../../shared/model.ts'
+import { COLORS, MAX_TRACKS, moduleSize, portLocation, type Point } from '../../shared/model.ts'
 import { connections, inlet, setConnection, type Connection } from '../../shared/wiring.ts'
 import { cable, portAt, patchCable } from '../geometry'
 import { useStudio } from './controls'
@@ -6,6 +6,8 @@ import { useStudio } from './controls'
 function Lead({ link, d, compact = false }: { link: Connection; d: string; compact?: boolean }) {
   const { edit, toast, engine } = useStudio()
   const { source, target, input } = link
+  const title =
+    target.kind === 'recorder' && typeof input === 'number' ? target.tracks[input].title : undefined
   const disconnect = () => {
     if (engine.locked) return toast('Finish the take before repatching.')
     edit((p) => setConnection(p, link, false))
@@ -16,7 +18,8 @@ function Lead({ link, d, compact = false }: { link: Connection; d: string; compa
     source.name +
     ' from ' +
     target.name +
-    (typeof input === 'number' ? ' track ' + (input + 1) : '')
+    (typeof input === 'number' ? ' track ' + (input + 1) : '') +
+    (title ? ' · ' + title : '')
   return (
     <g
       className={'cable' + (input === 'note' ? ' attachment' : '')}
@@ -74,10 +77,11 @@ export function StackCables({ width }: { width: number }) {
   let offset = 25
   const offsets = new Map(
     project.modules.map((m) => {
-      const scale = Math.min(1, (width - 40) / SIZES[m.kind].w)
-      const left = (width - SIZES[m.kind].w * scale) / 2,
+      const { w, h } = moduleSize(m)
+      const scale = Math.min(1, (width - 40) / w)
+      const left = (width - w * scale) / 2,
         top = offset
-      offset += SIZES[m.kind].h * scale + 28
+      offset += h * scale + 28
       return [m.id, { left, top, scale, bottom: offset - 28 }]
     }),
   )
@@ -90,9 +94,9 @@ export function StackCables({ width }: { width: number }) {
         const startY = a.top + (portLocation(source).y - source.y) * a.scale
         const endY = b.top + (portLocation(target, input).y - target.y) * b.scale
         const dir = startY < endY ? 1 : -1
-        const lane = typeof input === 'number' ? input : input === 'clock' ? 4 : 5
+        const lane = typeof input === 'number' ? input : input === 'clock' ? MAX_TRACKS : MAX_TRACKS + 1
         const mid = (dir === 1 ? a.bottom + 14 : a.top - 14) + ((lane % 3) - 1) * 4
-        const margin = Math.max(5, (width - 540) / 2 - 20) + lane * 2.1,
+        const margin = Math.max(5, (width - 540) / 2 - 20) + lane * 1.4,
           right = width - margin
         const d = [
           'M',

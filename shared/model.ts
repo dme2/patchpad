@@ -2,6 +2,10 @@ import { z } from 'zod'
 import { newTab, tabFields } from './tab.ts'
 
 export const MAX_MODULES = 48
+export const DEFAULT_TRACKS = 4
+export const MAX_TRACKS = 8
+export const MAX_TRACK_TITLE = 48
+export const TRACK_HEIGHT = 63
 export const MAX_SECONDS = 180
 export const TEMPO_MIN = 40
 export const TEMPO_MAX = 240
@@ -30,7 +34,7 @@ export const NAMES = {
   synth: 'MIDI Synth',
   drums: 'Drum Machine',
   tab: 'Tab Editor',
-  recorder: '4-Track Recorder',
+  recorder: DEFAULT_TRACKS + '-Track Recorder',
   note: 'Notepad',
   clock: 'Clock',
 }
@@ -38,7 +42,7 @@ export const SIZES = {
   synth: { w: 464, h: 288 },
   drums: { w: 504, h: 274 },
   tab: { w: 540, h: 378 },
-  recorder: { w: 540, h: 342 },
+  recorder: { w: 540, h: 90 + DEFAULT_TRACKS * TRACK_HEIGHT },
   note: { w: 354, h: 188 },
   clock: { w: 240, h: 228 },
 }
@@ -130,6 +134,7 @@ export const clipSchema = z.discriminatedUnion('kind', [
   }),
 ])
 const trackSchema = z.object({
+  title: z.string().trim().min(1).max(MAX_TRACK_TITLE).optional(),
   source: id.nullable(),
   clip: clipSchema.nullable(),
   liveDrums: z.boolean().optional(),
@@ -141,7 +146,7 @@ const trackSchema = z.object({
 const recorderSchema = z.object({
   ...base,
   kind: z.literal('recorder'),
-  tracks: z.array(trackSchema).length(4),
+  tracks: z.array(trackSchema).min(DEFAULT_TRACKS).max(MAX_TRACKS),
 })
 export const moduleSchema = z.discriminatedUnion('kind', [
   synthSchema,
@@ -206,9 +211,70 @@ export type AuxInput = 'clock' | 'note'
 export type Port = { module: string; track?: number; aux?: AuxInput }
 export type Point = { x: number; y: number }
 
+export function moduleSize(m: BoardModule) {
+  const size = SIZES[m.kind]
+  if (m.kind !== 'recorder') return size
+  return { w: size.w, h: size.h + (m.tracks.length - DEFAULT_TRACKS) * TRACK_HEIGHT }
+}
+
 export function emptyTrack(): Track {
   return { source: null, clip: null, armed: false, mute: false, solo: false, volume: 0.85 }
 }
+
+export function uniqueModuleName(modules: BoardModule[], base: string) {
+  const names = new Set(modules.map((m) => m.name))
+  let name = base
+  for (let n = 2; names.has(name); n++) name = base.slice(0, 44) + ' ' + n
+  return name
+}
+
+export function canTrimRecorder(m: RecorderModule) {
+  const last = m.tracks[m.tracks.length - 1]
+  return m.tracks.length > DEFAULT_TRACKS && !last.clip && !last.source
+}
+
+export function resizeRecorder(project: Project, id: string, direction: 1 | -1): Project {
+  const recorder = project.modules.find((m) => m.id === id)
+  if (recorder?.kind !== 'recorder') return project
+  if (direction === 1 ? recorder.tracks.length >= MAX_TRACKS : !canTrimRecorder(recorder)) return project
+
+  const tracks = direction === 1 ? [...recorder.tracks, emptyTrack()] : recorder.tracks.slice(0, -1)
+  // Keep generated names (including numbered copies) in sync with the row count.
+  const generated = recorder.name.match(/^(\d+)-Track Recorder(?: (?:copy|\d+))*$/)
+  const name =
+    Number(generated?.[1]) === recorder.tracks.length
+      ? uniqueModuleName(project.modules, recorder.name.replace(/^\d+/, String(tracks.length)))
+      : recorder.name
+
+  // Make room for a new row without covering the notepad or any cards below it.
+  // Moving the affected stack in the same edit makes Undo restore the layout too.
+  const shift = new Set<BoardModule>()
+  if (direction === 1) {
+    const pending: BoardModule[] = [recorder]
+    for (const card of pending) {
+      const { w, h } = moduleSize(card)
+      const bottom = card.y + h
+      for (const m of project.modules) {
+        if (m === recorder || shift.has(m)) continue
+        const below =
+          m.y >= bottom && m.y < bottom + TRACK_HEIGHT && m.x < card.x + w && m.x + moduleSize(m).w > card.x
+        const attached = card !== recorder && m.kind === 'note' && m.target === card.id
+        if (below || attached) {
+          shift.add(m)
+          pending.push(m)
+        }
+      }
+    }
+  }
+  return {
+    ...project,
+    modules: project.modules.map((m) => {
+      if (m === recorder) return { ...recorder, name, tracks }
+      return shift.has(m) ? { ...m, y: Math.min(1000000, m.y + TRACK_HEIGHT) } : m
+    }),
+  }
+}
+
 export function defaultPattern() {
   return [
     [0, 3, 6, 8, 10],
@@ -234,7 +300,7 @@ export function createModule(kind: Kind, x: number, y: number): BoardModule {
     case 'tab':
       return { ...common, kind, volume: 0.78, ...newTab() }
     case 'recorder':
-      return { ...common, kind, tracks: Array.from({ length: 4 }, emptyTrack) }
+      return { ...common, kind, tracks: Array.from({ length: DEFAULT_TRACKS }, emptyTrack) }
     case 'note':
       return { ...common, kind, text: '', color: 'lemon', handwriting: true }
     case 'clock':
@@ -392,7 +458,7 @@ export function drumHits(drums: Drums, bars: number, rate = 1): DrumHit[] {
 }
 
 export function portLocation(m: BoardModule, input?: number | AuxInput): Point {
-  if (typeof input === 'number') return { x: m.x, y: m.y + 116 + input * 63 }
+  if (typeof input === 'number') return { x: m.x, y: m.y + 116 + input * TRACK_HEIGHT }
   if (input === 'note') return { x: m.x, y: m.y + 30 }
   const offset = { synth: 108, drums: 100, tab: 176, note: 94, clock: 188, recorder: 0 }
   return { x: m.x + (input ? 0 : SIZES[m.kind].w), y: m.y + offset[m.kind] }

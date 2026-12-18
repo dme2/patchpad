@@ -199,29 +199,37 @@ test('builds a blank project, edits controls, routes modules and keeps undo hist
   await expect(page).toHaveURL(url)
 })
 
-test('records a microphone into a track, stores real samples, reloads and exports a non-silent solo mix', async ({
+test('records a microphone into a named eighth track, stores real samples, reloads and exports a non-silent solo mix', async ({
   page,
   browserName,
 }) => {
   test.skip(browserName !== 'chromium', 'The simulated microphone is configured for Chromium only.')
   await click(page, 'Disarm track 1')
-  await click(page, 'Track 3 settings')
-  await click(page, 'Microphone')
-  await expect(button(page, 'Disarm track 3')).toBeVisible()
+  for (let i = 0; i < 4; i++) await click(page, 'Add track')
+  await click(page, 'Track 8 settings')
+  await click(page, 'Rename track')
+  await page.getByLabel('Track title').fill('Live room')
+  await click(page, 'Rename')
+  await click(page, 'Track 8 settings')
+  await click(page, 'Audio devices…')
+  await expect(page.getByRole('dialog')).toContainText('Live room')
+  await click(page, 'Use on track 8')
+  await expect(button(page, 'Disarm track 8')).toBeVisible()
   await click(page, 'Record')
   await expect(button(page, 'Stop recording')).toBeVisible()
   await page.waitForTimeout(910)
   await click(page, 'Stop recording')
   await expect(page.locator('.clip.audio')).toHaveCount(1)
   const original = recorder(await state(page))
-  const clip = original.tracks[2].clip
+  const clip = original.tracks[7].clip
   expect(clip?.kind).toBe('audio')
   if (clip?.kind !== 'audio') throw new Error('Missing microphone clip')
   expect(clip.duration).toBeGreaterThan(0.58)
   expect(Math.max(...clip.peaks)).toBeGreaterThan(0.01)
   await page.reload()
   await expect(page.locator('.clip.audio')).toHaveCount(1)
-  await click(page, 'Solo track 3')
+  await expect(button(page, 'Track 8 settings')).toHaveText('Live room')
+  await click(page, 'Solo track 8')
   await click(page, 'Play')
   await expect(button(page, 'Pause')).toBeVisible()
   await expect(page.locator('output')).not.toHaveText('00:00.00')
@@ -246,12 +254,14 @@ test('records a microphone into a track, stores real samples, reloads and export
   await click(page, 'Duplicate project')
   await expect(page).not.toHaveURL(previous)
   await expect(page.locator('.clip.audio')).toHaveCount(1)
-  await click(page, 'Track 3 clip options')
+  await click(page, 'Track 8 clip options')
   const audio = page.waitForEvent('download')
   await click(page, 'Download audio')
-  const mic = await readFile(await (await audio).path())
+  const download = await audio
+  expect(download.suggestedFilename()).toBe('Live room.wav')
+  const mic = await readFile(await download.path())
   expect(mic.readUInt16LE(22)).toBe(1)
-  await click(page, 'Track 3 clip options')
+  await click(page, 'Track 8 clip options')
   await click(page, 'Clear clip')
   await expect(page.locator('.clip.audio')).toHaveCount(0)
   await click(page, 'Undo')
@@ -521,7 +531,12 @@ test('moves a complete project to a new URL via a portable file without sharing 
 }) => {
   const original = page.url()
   const wave = Float32Array.from({ length: 24000 }, (_, i) => Math.sin(i / 50) * 0.3)
-  await click(page, 'Track 4 settings')
+  for (let i = 0; i < 4; i++) await click(page, 'Add track')
+  await click(page, 'Track 8 settings')
+  await click(page, 'Rename track')
+  await page.getByLabel('Track title').fill('Room tone')
+  await click(page, 'Rename')
+  await click(page, 'Track 8 settings')
   const chooser = page.waitForEvent('filechooser')
   await click(page, 'Import audio…')
   await (
@@ -546,9 +561,15 @@ test('moves a complete project to a new URL via a portable file without sharing 
   await expect(page).not.toHaveURL(original)
   await expect(page.locator('textarea')).toHaveValue('Keep this idea')
   const after = await state(page)
-  const a = recorder(before).tracks[3].clip
-  const b = recorder(after).tracks[3].clip
+  const a = recorder(before).tracks[7].clip
+  const b = recorder(after).tracks[7].clip
   if (a?.kind !== 'audio' || b?.kind !== 'audio') throw new Error('Expected restored audio')
+  await expect(button(page, 'Track 8 settings')).toHaveText('Room tone')
+  expect(b.title).toBe('idea.wav')
+  await click(page, 'Track 8 clip options')
+  const audio = page.waitForEvent('download')
+  await click(page, 'Download audio')
+  expect((await audio).suggestedFilename()).toBe('Room tone.wav')
   expect(a.asset).not.toBe(b.asset)
   expect(a.peaks).toEqual(b.peaks)
   const wav = async (url: string, id: string) =>

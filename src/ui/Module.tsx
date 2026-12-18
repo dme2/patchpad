@@ -10,7 +10,14 @@ import {
   Unplug,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { COLORS, isSource, portLocation, SIZES, type AuxInput, type BoardModule } from '../../shared/model.ts'
+import {
+  COLORS,
+  isSource,
+  moduleSize,
+  portLocation,
+  type AuxInput,
+  type BoardModule,
+} from '../../shared/model.ts'
 import { connectionFor, portKey, unplug } from '../../shared/wiring.ts'
 import { Glyph, IconButton, Item, Level, Pop, tint, useMode, useModuleState, useStudio } from './controls'
 
@@ -57,6 +64,7 @@ export function ModuleShell({
   const { beginDrag, rename, remove, duplicate, change, moving, focusSynth, project, wire } = useStudio()
   const engine = useMode()
   const source = isSource(m)
+  const { w, h } = moduleSize(m)
   const showClockInput = source && project.modules.some((o) => o.kind === 'clock')
   const showNoteInput =
     m.kind !== 'note' &&
@@ -69,7 +77,7 @@ export function ModuleShell({
       className={
         'module ' + m.kind + (m.kind === 'note' ? ' ' + m.color : '') + (moving === m.id ? ' moving' : '')
       }
-      style={{ ...tint(m.kind), left: m.x, top: m.y, width: SIZES[m.kind].w, height: SIZES[m.kind].h }}
+      style={{ ...tint(m.kind), left: m.x, top: m.y, width: w, height: h }}
       onPointerDownCapture={() => {
         if (m.kind === 'synth') focusSynth(m.id)
       }}
@@ -161,6 +169,7 @@ export function Jack({
   const out = track === undefined && !aux
   const top = portLocation(m, aux ?? track).y - m.y
   const port = { module: m.id, track, aux }
+  const trackTitle = m.kind === 'recorder' && track !== undefined ? m.tracks[track]?.title : undefined
   const label =
     aux === 'note'
       ? 'Attach note to ' + m.name
@@ -205,7 +214,9 @@ export function Jack({
       <button
         type="button"
         aria-label={label}
-        title={label + ' · ' + hint + (connected ? ' · Right-click to disconnect' : '')}
+        title={[label, trackTitle, hint, connected && 'Right-click to disconnect']
+          .filter(Boolean)
+          .join(' · ')}
         className={[
           'port',
           out ? 'output' : 'input',

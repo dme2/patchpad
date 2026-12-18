@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
   SquareDashed,
+  Trash2,
   Users,
   X,
 } from 'lucide-react'
@@ -25,6 +26,7 @@ import {
   type Session,
 } from '../session'
 import { Glyph, IconButton, Modal } from './controls'
+import { DeleteProjectDialog } from './DeleteProjectDialog'
 import './projectLibrary.css'
 
 type Props =
@@ -54,10 +56,12 @@ function ProjectRow({
   project,
   current,
   open,
+  remove,
 }: {
   project: ProjectSummary
   current: boolean
   open?: (id: string) => void
+  remove: () => void
 }) {
   const { id, title, kinds, created, modified, tempo } = project
   const [copy, setCopy] = useState<'copied' | 'manual'>()
@@ -124,6 +128,14 @@ function ProjectRow({
         >
           {copy === 'copied' ? <Check size={17} /> : <Link2 size={17} />}
         </IconButton>
+        <IconButton
+          className="project-delete"
+          label={'Delete ' + title}
+          aria-haspopup="dialog"
+          onClick={remove}
+        >
+          <Trash2 size={16} />
+        </IconButton>
       </div>
       {copy === 'manual' && (
         <div className="project-url">
@@ -151,6 +163,9 @@ export function ProjectLibrary({ current, open, close }: Props) {
   const [loading, setLoading] = useState(true)
   const [creating, setCreating] = useState(false)
   const [unlocking, setUnlocking] = useState(false)
+  const [target, setTarget] = useState<ProjectSummary>()
+  const [notice, setNotice] = useState('')
+  const search = useRef<HTMLInputElement>(null)
   const password = useRef<string | undefined>(undefined)
   const request = useRef<AbortController | undefined>(undefined)
   const list = useRef<HTMLUListElement>(null)
@@ -169,6 +184,7 @@ export function ProjectLibrary({ current, open, close }: Props) {
         if (current?.state === 'saving') await current.flush()
         const result = await listProjects(controller.signal, current?.id, key)
         if (controller.signal.aborted) return
+        if (current && !result.projects.some((project) => project.id === current.id)) current.markDeleted()
         password.current = key
         setData(result)
         if (key) setUnlocking(false)
@@ -208,6 +224,8 @@ export function ProjectLibrary({ current, open, close }: Props) {
         setData(undefined)
         setQuery('')
       }
+      setTarget(undefined)
+      setNotice('')
       setCreating(false)
     }
     document.addEventListener('visibilitychange', refresh)
@@ -225,6 +243,12 @@ export function ProjectLibrary({ current, open, close }: Props) {
       if (trigger instanceof HTMLButtonElement && trigger.isConnected) trigger.focus({ preventScroll: true })
     }
   }, [load])
+  useEffect(() => {
+    if (!notice) return
+    search.current?.focus({ preventScroll: true })
+    const timer = window.setTimeout(() => setNotice(''), 4000)
+    return () => window.clearTimeout(timer)
+  }, [notice])
 
   const results = useMemo(() => {
     const value = query.trim().toLowerCase()
@@ -270,7 +294,7 @@ export function ProjectLibrary({ current, open, close }: Props) {
       {data?.scope === 'all' && !password.current && (
         <div className="library-sharing">
           <Users size={16} />
-          <span>Everyone with access to this Patchpad can open and edit these projects.</span>
+          <span>Everyone with access to this Patchpad can open, edit and delete these projects.</span>
         </div>
       )}
       {data?.scope === 'device' && (
@@ -338,6 +362,7 @@ export function ProjectLibrary({ current, open, close }: Props) {
         <label className="library-search">
           <Search size={17} />
           <input
+            ref={search}
             type="search"
             aria-label="Search projects"
             placeholder="Name or link"
@@ -354,6 +379,11 @@ export function ProjectLibrary({ current, open, close }: Props) {
           <ChevronDown size={15} />
         </label>
       </div>
+      {notice && (
+        <div className="library-notice" role="status">
+          {notice}
+        </div>
+      )}
       {error && (
         <div className="library-error" role="alert">
           {error}
@@ -396,7 +426,13 @@ export function ProjectLibrary({ current, open, close }: Props) {
           {results.length ? (
             <ul className="project-list" id="project-list" ref={list} aria-label="Projects">
               {shown.map((p) => (
-                <ProjectRow key={p.id} project={p} current={p.id === current?.id} open={open} />
+                <ProjectRow
+                  key={p.id}
+                  project={p}
+                  current={p.id === current?.id}
+                  open={open}
+                  remove={() => setTarget(p)}
+                />
               ))}
               {!expanded && (
                 <li className="library-more">
@@ -420,6 +456,28 @@ export function ProjectLibrary({ current, open, close }: Props) {
             </div>
           )}
         </>
+      )}
+      {target && (
+        <DeleteProjectDialog
+          project={target}
+          current={current}
+          close={(refresh) => {
+            setTarget(undefined)
+            if (refresh) void load()
+          }}
+          removed={(alreadyGone) => {
+            setTarget(undefined)
+            setData(
+              (previous) =>
+                previous && {
+                  ...previous,
+                  projects: previous.projects.filter((p) => p.id !== target.id),
+                },
+            )
+            setNotice(alreadyGone ? 'This project was already deleted.' : 'Deleted “' + target.title + '”.')
+            void load()
+          }}
+        />
       )}
     </>
   )

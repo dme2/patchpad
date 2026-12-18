@@ -3,6 +3,7 @@ import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { createApp } from '../server.js'
 import { newProject } from '../shared/model'
+import { encodeWave } from '../src/audio/codec'
 
 const test = base.extend<{ site: string; libraryPassword: string }>({
   libraryPassword: ['', { option: true }],
@@ -72,6 +73,9 @@ test('the toolbar shows every saved project without leaving the current board', 
   await click(page, 'Record')
   await expect(button(page, 'Cancel count-in')).toBeVisible()
   await expect(browse).toBeDisabled()
+  await click(page, 'Project menu')
+  await expect(button(page, 'Delete project')).toBeDisabled()
+  await page.keyboard.press('Escape')
   await click(page, 'Cancel count-in')
   await expect(browse).toBeEnabled()
 })
@@ -285,6 +289,169 @@ test('a hosted library shows work by other browsers without any shared links', a
   }
 })
 
+test('deleting from the library only affects the selected ID and preserves the open board', async ({
+  page,
+  site,
+}) => {
+  const first = await seed(page, site, 'Same name')
+  const second = await seed(page, site, 'Same name')
+  const current = await seed(page, site, 'Draft')
+  await page.goto(site + 'p/' + first)
+  await expect(button(page, 'Saved')).toBeVisible()
+  await page.goto(site + 'p/' + current)
+  await page.locator('textarea').fill('Keep this change')
+  await library(page)
+  await search(page).fill(first.slice(0, 8))
+  await click(page, 'Delete Same name')
+  const dialog = page.getByRole('dialog', { name: 'Delete project?' })
+  await expect(dialog).toContainText(first.slice(0, 8))
+  await expect(dialog).toContainText('recordings for everyone')
+  await expect(button(page, 'Cancel')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(open(page, 'Same name')).toHaveAttribute('href', site + 'p/' + first)
+  await click(page, 'Delete Same name')
+  await click(page, 'Delete project')
+  await expect(page.getByText('No matching projects')).toBeVisible()
+  await expect(search(page)).toHaveValue(first.slice(0, 8))
+  await expect(search(page)).toBeFocused()
+  await click(page, 'Clear search')
+  await expect(open(page, 'Same name')).toHaveAttribute('href', site + 'p/' + second)
+  await expect(rows(page)).toHaveCount(2)
+  await page.keyboard.press('Escape')
+  await expect(page).toHaveURL(site + 'p/' + current)
+  await expect(page.locator('textarea')).toHaveValue('Keep this change')
+  await click(page, 'Project menu')
+  await expect(button(page, 'Same name')).toHaveCount(0)
+  expect((await page.request.get(site + 'api/projects/' + first)).status()).toBe(404)
+})
+
+test('deleting the current project waits for saves, clears local shortcuts and leaves the library empty', async ({
+  page,
+  site,
+}) => {
+  const id = await seed(page, site, 'Last song')
+  const url = site + 'p/' + id
+  await page.goto(url)
+  await menu(page, 'Delete project')
+  await click(page, 'Cancel')
+  await expect(page).toHaveURL(url)
+  await page.locator('textarea').fill('Pending edit')
+  await menu(page, 'Delete project')
+  const doc = await (await page.request.get(site + 'api/projects/' + id)).json()
+  expect(doc.project.modules[3].text).toBe('Pending edit')
+  await page.evaluate((key) => localStorage.setItem('patchpad:/music/:draft:' + key, 'old draft'), id)
+  await click(page, 'Delete project')
+  await expect(page).toHaveURL(site + 'projects')
+  await expect(page.getByText('No projects yet')).toBeVisible()
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(id)
+  await page.goto(site)
+  await expect(page).toHaveURL(site + 'projects')
+  await expect(page.getByText('No projects yet')).toBeVisible()
+  await page.goto(url)
+  await expect(page.getByText('This project no longer exists.')).toBeVisible()
+  await page.getByRole('link', { name: 'All projects' }).click()
+  await expect(page.getByText('No projects yet')).toBeVisible()
+})
+
+test('a changed project cannot be deleted from a stale confirmation or a stale editor', async ({
+  page,
+  site,
+}) => {
+  const id = await seed(page, site, 'Old title')
+  const api = site + 'api/projects/' + id
+  await page.goto(site + 'p/' + id)
+  await menu(page, 'Delete project')
+  const doc = await (await page.request.get(api)).json()
+  doc.project.title = 'New title'
+  expect((await page.request.put(api, { data: doc })).ok()).toBe(true)
+  await click(page, 'Delete project')
+  await expect(page.getByRole('alert')).toContainText('This project changed')
+  await expect(button(page, 'Delete project')).toHaveCount(0)
+  await click(page, 'Cancel')
+  await library(page)
+  await click(page, 'Delete New title')
+  await expect(page.getByRole('alert')).toContainText('This project changed')
+  await click(page, 'Reload project')
+  await expect(button(page, 'Project menu')).toHaveText('New title')
+  await library(page)
+  await click(page, 'Delete New title')
+  await click(page, 'Delete project')
+  await expect(page).toHaveURL(site + 'projects')
+  await expect(page.getByText('No projects yet')).toBeVisible()
+})
+
+test('a different browser can delete a project and a stale tab can rescue edits under a new link', async ({
+  page,
+  site,
+  browser,
+}) => {
+  const id = await seed(page, site, 'Session')
+  const api = site + 'api/projects/'
+  const doc = await (await page.request.get(api + id)).json()
+  const wav = encodeWave([Float32Array.from([0, 0.3, -0.3, 0])], 44100)
+  const upload = await page.request.post(api + id + '/audio', {
+    headers: { 'content-type': 'audio/wav' },
+    data: Buffer.from(wav),
+  })
+  const { asset } = await upload.json()
+  const track = doc.project.modules[2].tracks[3]
+  track.title = 'Room mic'
+  track.clip = { kind: 'audio', title: 'Take', asset, duration: 4 / 44100, peaks: [0.3] }
+  expect((await page.request.put(api + id, { data: doc })).ok()).toBe(true)
+  await page.goto(site + 'p/' + id)
+  await expect(button(page, 'Saved')).toBeVisible()
+  const other = await browser.newPage({ extraHTTPHeaders: { 'x-forwarded-proto': 'https' } })
+  try {
+    await other.goto(site + 'projects')
+    await click(other, 'Delete Session')
+    await click(other, 'Delete project')
+    await expect(other.getByText('No projects yet')).toBeVisible()
+    await page.locator('textarea').fill('My local work')
+    await expect(page.getByRole('dialog', { name: 'This project was deleted' })).toBeVisible()
+    await click(page, 'Save a copy')
+    await expect(button(page, 'Project menu')).toHaveText('Session copy')
+    await expect(page.locator('textarea')).toHaveValue('My local work')
+    await expect(page).not.toHaveURL(site + 'p/' + id)
+    const copy = await (await page.request.get(api + page.url().split('/').at(-1))).json()
+    expect(copy.project.modules[2].tracks[3]).toMatchObject({ title: 'Room mic', clip: null })
+    expect(copy.project.modules[2].tracks[0]).toEqual(doc.project.modules[2].tracks[0])
+    expect((await page.request.get(api + id + '/audio/' + asset)).status()).toBe(404)
+    await click(other, 'Refresh projects')
+    await expect(rows(other)).toHaveCount(1)
+    await expect(open(other, 'Session copy')).toHaveAttribute('href', page.url())
+    expect((await page.request.get(site + 'api/projects/' + id)).status()).toBe(404)
+  } finally {
+    await other.close()
+  }
+})
+
+test('a failed delete leaves the entry available and a later delete notifies other tabs', async ({
+  page,
+  site,
+  context,
+}) => {
+  const id = await seed(page, site, 'Rehearsal')
+  const editor = await context.newPage()
+  await editor.goto(site + 'p/' + id)
+  await expect(button(editor, 'Saved')).toBeVisible()
+  await page.goto(site + 'projects')
+  await page.route('**/api/projects/' + id, (route) => route.abort(), { times: 1 })
+  await click(page, 'Delete Rehearsal')
+  await click(page, 'Delete project')
+  await expect(page.getByRole('alert')).toContainText('Couldn’t confirm deletion')
+  await click(page, 'Cancel')
+  await expect(open(page, 'Rehearsal')).toBeVisible()
+  expect((await page.request.get(site + 'api/projects/' + id)).ok()).toBe(true)
+  await click(page, 'Delete Rehearsal')
+  await click(page, 'Delete project')
+  await expect(page.getByText('No projects yet')).toBeVisible()
+  await editor.bringToFront()
+  await expect(editor.getByRole('dialog', { name: 'This project was deleted' })).toBeVisible()
+  await editor.getByRole('link', { name: 'All projects' }).click()
+  await expect(editor.getByText('No projects yet')).toBeVisible()
+})
+
 test.describe('password-protected project library', () => {
   test.use({ libraryPassword: 'separate library pass' })
   test('a project created in another tab keeps all fifteen previous shortcuts accessible', async ({
@@ -365,6 +532,18 @@ test.describe('password-protected project library', () => {
 
 test.describe('mobile projects', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+  test('a long project title fits the delete confirmation at 320px', async ({ page, site }) => {
+    const title = 'W'.repeat(80)
+    await seed(page, site, title)
+    await page.goto(site + 'projects')
+    await page.setViewportSize({ width: 320, height: 640 })
+    await button(page, 'Delete ' + title).tap()
+    const dialog = page.getByRole('dialog', { name: 'Delete project?' })
+    await expect(dialog).toContainText(title)
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+    await button(page, 'Delete project').tap()
+    await expect(page.getByText('No projects yet')).toBeVisible()
+  })
   test('the library fits narrow screens, scrolls and opens a project by touch', async ({ page, site }) => {
     const id = await seed(page, site, 'Bass sketch')
     for (let i = 1; i <= 10; i++) await seed(page, site, 'Test ' + i + ' abc'.repeat(17))

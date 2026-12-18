@@ -148,9 +148,11 @@ export function IconButton({ label, children, className = '', ...props }: Button
 type MenuBody = (close: () => void) => ReactNode
 type PopProps = {
   label: string
+  title?: string
+  onDoubleClick?: () => void
   children: ReactNode
   content: MenuBody
-  align?: 'left' | 'right' | 'center'
+  align?: 'left' | 'right' | 'center' | 'side'
   className?: string
   panelClass?: string
   disabled?: boolean
@@ -158,6 +160,8 @@ type PopProps = {
 }
 export function Pop({
   label,
+  title,
+  onDoubleClick,
   children,
   content,
   align = 'right',
@@ -174,8 +178,22 @@ export function Pop({
     if (!open || !button.current || !panel.current) return
     const position = () => {
       if (!button.current || !panel.current) return
-      const r = button.current.getBoundingClientRect(),
+      const r = button.current.getBoundingClientRect()
+      let menu = panel.current.getBoundingClientRect()
+      if (align === 'side') {
+        // Keep the title exposed for the second click of a double-click.
+        const right = r.right + 7
+        const left = r.left - 7 - menu.width
+        if (right + menu.width <= innerWidth - 10 || left >= 10) {
+          const x = right + menu.width <= innerWidth - 10 ? right : left
+          const y = clamp(r.top - 10, 10, innerHeight - menu.height - 10)
+          Object.assign(panel.current.style, { left: x + 'px', top: y + 'px', maxHeight: '' })
+          return
+        }
+        // On narrow phones the panel can scroll above or below its trigger.
+        panel.current.style.maxHeight = Math.max(r.top, innerHeight - r.bottom) - 17 + 'px'
         menu = panel.current.getBoundingClientRect()
+      }
       const start =
         align === 'right'
           ? r.right - menu.width
@@ -195,6 +213,8 @@ export function Pop({
     }
     const keys = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        // Closing a menu must not also stop playback or cancel the count-in.
+        e.stopPropagation()
         close()
         button.current?.focus()
       }
@@ -224,12 +244,13 @@ export function Pop({
         ref={button}
         type="button"
         className={className + (open || active ? ' active' : '')}
-        title={label}
+        title={title ?? label}
         aria-label={label}
         disabled={disabled}
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
+        onDoubleClick={onDoubleClick}
       >
         {children}
       </button>
@@ -289,6 +310,8 @@ export function Modal({
   wide,
   className,
   actions,
+  describedBy,
+  busy,
 }: {
   title: string
   close: () => void
@@ -296,6 +319,8 @@ export function Modal({
   wide?: boolean
   className?: string
   actions?: ReactNode
+  describedBy?: string
+  busy?: boolean
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
@@ -308,12 +333,15 @@ export function Modal({
       className={className || (wide ? 'wide' : '')}
       ref={ref}
       aria-label={title}
+      aria-describedby={describedBy}
       onCancel={(e) => {
         e.preventDefault()
-        close()
+        // A dialog opened from the library still bubbles through its React parent.
+        e.stopPropagation()
+        if (!busy) close()
       }}
       onPointerDown={(e) => {
-        if (e.target === ref.current) {
+        if (!busy && e.target === ref.current) {
           const rect = ref.current!.getBoundingClientRect()
           if (
             e.clientX < rect.left ||
@@ -328,13 +356,71 @@ export function Modal({
       <div className="modal-title">
         <h2>{title}</h2>
         {actions}
-        <IconButton label="Close" onClick={close}>
+        <IconButton label="Close" disabled={busy} onClick={close}>
           <X size={18} />
         </IconButton>
       </div>
       {children}
     </dialog>,
     document.body,
+  )
+}
+
+export function NameDialog({
+  title,
+  label,
+  initial,
+  maxLength,
+  automatic,
+  save,
+  close,
+}: {
+  title: string
+  label: string
+  initial: string
+  maxLength: number
+  automatic?: string
+  save: (name: string) => void
+  close: () => void
+}) {
+  const [value, setValue] = useState(initial)
+  const field = useRef<HTMLInputElement>(null)
+  const name = value.trim()
+  const valid = automatic !== undefined || !!name
+  useEffect(() => {
+    field.current?.focus()
+    field.current?.select()
+  }, [])
+  return (
+    <Modal title={title} close={close}>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!valid) return
+          if (name !== initial) save(name)
+          close()
+        }}
+      >
+        <input
+          ref={field}
+          className="rename"
+          value={value}
+          aria-label={label}
+          placeholder={automatic}
+          maxLength={maxLength}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        {automatic !== undefined && <p className="rename-hint">Leave blank to use “{automatic}”.</p>}
+        <div className="actions">
+          <button type="button" className="secondary" onClick={close}>
+            Cancel
+          </button>
+          <button type="submit" className="primary" disabled={!valid}>
+            Rename
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 

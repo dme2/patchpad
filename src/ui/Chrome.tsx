@@ -30,12 +30,23 @@ import {
   RotateCcw,
   SkipBack,
   Square,
+  Trash2,
   Undo2,
   X,
 } from 'lucide-react'
 import { COLORS, NAMES, type Kind } from '../../shared/model.ts'
 import { recent } from '../session'
-import { Glyph, IconButton, Item, Modal, Pop, useAudioSettings, useMode, useStudio } from './controls'
+import {
+  Glyph,
+  IconButton,
+  Item,
+  Modal,
+  NameDialog,
+  Pop,
+  useAudioSettings,
+  useMode,
+  useStudio,
+} from './controls'
 import { PenButton, PenTools, type Drawing } from './Ink'
 import { ClickToggle, Tap, TempoControl } from './Extras'
 
@@ -279,6 +290,18 @@ export function Header({ navigate, copyLink }: HeaderProps) {
               >
                 Open fresh demo
               </Item>
+              <div className="rule" />
+              <Item
+                danger
+                icon={<Trash2 />}
+                disabled={engine.locked || engine.exporting || status === 'deleted'}
+                onClick={() => {
+                  close()
+                  navigate('delete')
+                }}
+              >
+                Delete project
+              </Item>
               {recent().some((d) => d.id !== session.id) && (
                 <div className="menu-caption">Recent on this device</div>
               )}
@@ -341,7 +364,7 @@ export function Header({ navigate, copyLink }: HeaderProps) {
         </button>
         <button
           className="primary share"
-          title="Anyone with this link can edit the project"
+          title="Anyone with this link can edit or delete the project"
           aria-label="Copy project link"
           onClick={async () => {
             if (await copyLink()) {
@@ -502,39 +525,18 @@ export function Dock({
 
 export function RenameDialog({ id, close }: { id?: string; close: () => void }) {
   const { project, edit, change } = useStudio()
-  const [value, setValue] = useState(
-    id ? (project.modules.find((m) => m.id === id)?.name ?? '') : project.title,
-  )
   return (
-    <Modal title={id ? 'Rename module' : 'Rename project'} close={close}>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!value.trim()) return
-          if (id) change(id, { name: value.trim() })
-          else edit((p) => ({ ...p, title: value.trim() }))
-          close()
-        }}
-      >
-        <input
-          className="rename"
-          value={value}
-          autoFocus
-          aria-label={id ? 'Module name' : 'Project name'}
-          maxLength={id ? 48 : 80}
-          onFocus={(e) => e.currentTarget.select()}
-          onChange={(e) => setValue(e.target.value)}
-        />
-        <div className="actions">
-          <button type="button" className="secondary" onClick={close}>
-            Cancel
-          </button>
-          <button type="submit" className="primary" disabled={!value.trim()}>
-            Rename
-          </button>
-        </div>
-      </form>
-    </Modal>
+    <NameDialog
+      title={id ? 'Rename module' : 'Rename project'}
+      label={id ? 'Module name' : 'Project name'}
+      initial={id ? (project.modules.find((m) => m.id === id)?.name ?? '') : project.title}
+      maxLength={id ? 48 : 80}
+      save={(name) => {
+        if (id) change(id, { name })
+        else edit((p) => ({ ...p, title: name }))
+      }}
+      close={close}
+    />
   )
 }
 
@@ -551,6 +553,11 @@ export function Help({ close }: { close: () => void }) {
           <b>Patch a track</b>Drag a colored output to a recorder input, or tap both sockets. Click a cable to
           disconnect it. Use Audio in the toolbar to choose a microphone, interface or speakers. To record
           audio, choose Audio devices in the track menu and use the selected input on that track.
+        </p>
+        <p>
+          <b>Organize tracks</b>Choose <strong>Add track</strong> on a recorder to expand from four to eight
+          tracks. Double-click a track name or choose <strong>Rename track</strong> in its menu. Clear the
+          title to use the input or clip name again.
         </p>
         <p>
           <b>Play a component</b>Press Play on a drum machine, tab editor or recorder to hear it with

@@ -161,6 +161,12 @@ dialog.library[open] {
   color: #a1352b;
   background: #fff1ef;
 }
+.library-notice {
+  margin: 14px var(--inset) 0;
+  color: #116e5c;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .library-labels,
 .project-row a {
   display: grid;
@@ -168,7 +174,7 @@ dialog.library[open] {
   align-items: center;
 }
 .library-labels {
-  padding: 21px calc(var(--inset) + var(--icon)) 11px var(--inset);
+  padding: 21px calc(var(--inset) + 2 * var(--icon)) 11px var(--inset);
   font-size: 12px;
   font-weight: 560;
   color: #65656e;
@@ -281,6 +287,42 @@ dialog .project-list {
   color: #177f6a;
   background: #e4f6f0;
 }
+.library .project-delete:not(:disabled):hover,
+.library .project-delete:focus-visible {
+  color: #b8352c;
+  background: #fff1ee;
+}
+.delete-target {
+  padding: 12px 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+  background: #f6f6f8;
+  border-radius: 9px;
+}
+.delete-target strong {
+  font-size: 14px;
+  font-weight: 610;
+  overflow-wrap: anywhere;
+}
+.delete-target span {
+  font: 12px var(--mono);
+  color: #65656e;
+  user-select: text;
+}
+.delete-project [role='alert'] {
+  color: #a1352b;
+}
+.delete-project .primary.danger {
+  background: #bf362b;
+}
+.delete-project .primary.danger:hover {
+  background: #a92c22;
+}
+.delete-project .actions {
+  flex-wrap: wrap;
+}
 .project-url {
   margin: 0 var(--inset) 14px;
 }
@@ -367,6 +409,9 @@ dialog .project-list {
   .project-info {
     margin-right: 7px;
   }
+  .project-bpm {
+    display: none;
+  }
   .project-line strong {
     font-size: 13px;
   }
@@ -400,7 +445,6 @@ dialog .project-list {
     column-gap: 6px;
     font-size: 11px;
   }
-  .project-bpm,
   .project-tile,
   .library .primary svg:not(.spin) {
     display: none;
